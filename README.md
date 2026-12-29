@@ -2,234 +2,261 @@
 
 # ⚡ Gemini Power UI
 
-**Adaptive Minimap · Local IndexedDB Archive · Code & File Spoilers · Default Model Lock · 5h/Weekly Usage Bar · Left Sidebar Makeover**
+**Turn `gemini.google.com` into a fast, offline-capable workspace built for heavy daily use.**  
+*Adaptive minimap · Local IndexedDB archive & ZIP backups · Smart code/file/Canvas spoilers · In-pill 5h/weekly quotas & model lock · Full left-sidebar overhaul*
 
-[![Install on GreasyFork](https://img.shields.io/badge/Install%20on-GreasyFork-670000?style=for-the-badge&logo=tampermonkey&logoColor=white)](https://greasyfork.org/ru/scripts/606781)
-[![GitHub Repo](https://img.shields.io/badge/Source-GitHub-181717?style=for-the-badge&logo=github)](https://github.com/asimoneo/Gemini-Power-UI)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue?style=for-the-badge)](LICENSE)
+<p>
+  <a href="https://github.com/asimoneo/Gemini-Power-UI/releases/latest"><img src="https://img.shields.io/badge/version-1.4.41-1a73e8?style=for-the-badge" alt="Version 1.4.41"></a>
+  <img src="https://img.shields.io/badge/Gemini_Web-New_React_%2B_Relay_UI-188038?style=for-the-badge" alt="Works on New Gemini UI">
+  <img src="https://img.shields.io/badge/dependencies-zero-7c3aed?style=for-the-badge" alt="Zero Dependencies">
+  <img src="https://img.shields.io/badge/privacy-100%25_local-0f766e?style=for-the-badge" alt="100% Local">
+  <img src="https://img.shields.io/badge/self--tests-41%2F41-2563eb?style=for-the-badge" alt="41 Built-in Self-Tests">
+  <a href="https://github.com/asimoneo/Gemini-Power-UI/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-5f6368?style=for-the-badge" alt="MIT License"></a>
+</p>
 
-[🇬🇧 English](#-english) · [🇷🇺 Русский](#-русский)
+<p>
+  <strong><a href="#-installation">Install Userscript</a></strong> ·
+  <a href="#-native-gemini-vs-gemini-power-ui">Comparison</a> ·
+  <a href="#-feature-overview">Features</a> ·
+  <a href="#-shortcuts--controls">Shortcuts</a> ·
+  <a href="#-security--permissions-audit">Security Audit</a> ·
+  <strong><a href="#-русская-версия">Читать на русском 🇷🇺</a></strong>
+</p>
 
-![Gemini Power UI Preview](./preview.gif)
+</div>
 
-*✨ 100% vibecoded directly inside Gemini Web using **Neon High** — zero frameworks, zero external dependencies, pure stubbornness.*
+> [!IMPORTANT]
+> **Updated for Google's redesigned Gemini web UI (`v1.4.41`)!**  
+> Google rebuilt `gemini.google.com` on a new **React + Relay + Base UI** stack, breaking older userscripts. `v1.4.41` is a full port to the new layout, streaming protocol (`executeGraphqlStream`), `/usage` chunks, file viewers, and Canvas documents.  
+> **Обновлено под новый интерфейс Gemini (`v1.4.41`)!** Полная поддержка новой веб-архитектуры Google (React + Relay + Base UI).
+
+<!--
+### Screenshots (uncomment and drop 2–4 images into /assets/ — screenshots noticeably boost GitHub & Greasy Fork installs)
+| Adaptive Minimap + Wide Chat + Code Spoilers | In-Pill 5h/Weekly Usage Bars & Live HUD |
+| :---: | :---: |
+| ![Minimap and Spoilers](assets/minimap-spoilers.png) | ![Composer Usage Bars](assets/usage-pill.png) |
+| **Left Sidebar Makeover (All Cached Chats + Equalizer Bars)** | **Offline History Mode + 1-2-3 Reader + ZIP Backups** |
+| ![Left Sidebar](assets/left-sidebar.png) | ![Offline Reader](assets/history-reader.png) |
+-->
+
+---
+
+## Why Gemini Power UI?
+
+Using Gemini's native web interface for real daily work means constantly fighting small pieces of friction. Long threads live in a narrow column with no map, so finding an earlier answer turns into blind scrolling past screen-filling code blocks. Generated files cut off at 100 KB (even sooner in Cyrillic or CJK) while Canvas documents have no quick copy button, and editing a prompt or regenerating quietly wipes the previous version. Meanwhile, your preferred model keeps resetting, 5-hour and weekly usage quotas stay hidden on a separate page, the left sidebar caps out around ~30 recent chats with no sorting or size cues, and switching away from a generating chat leaves you guessing when it actually finishes.
+
+**Gemini Power UI** fixes all of it in one lightweight, zero-dependency userscript. Navigate 200-turn chats effortlessly with an **Adaptive Right Minimap & Instant Navigation**, protect every message, image, and file inside a **Local IndexedDB Vault, Offline History Mode & Zero-Dependency ZIP Backups**, and keep long outputs readable with **Smart Code, File, Canvas & Prompt Spoilers**. Stay in flow with **In-Pill 5h/Weekly Usage Bars & Default Model Lock**, a full **Left Sidebar Makeover**, and **Multi-Chat Background Completion & Web Audio Cues**—backed by **Workspace Ergonomics & Reading Comfort**, **Localization, Themes & Power-User Diagnostics**, and a strictly local **Privacy, Security & Performance Architecture**.
+
+---
+
+## ⚡ Native Gemini vs. Gemini Power UI
+
+| Daily Pain Point | Native `gemini.google.com` | With **Gemini Power UI** |
+| :--- | :--- | :--- |
+| **Long conversations** | Narrow column, blind manual scrolling | **Adaptive right minimap** (3 density modes, hover-pan, drag scrubbing, 4px overview rail) |
+| **Edited / dropped turns** | Previous versions vanish silently | **Auto-archived `[X]` snapshots** with full-text search & offline 1-2-3 Reader |
+| **Large code & files** | Huge vertical blocks; files truncated at 100 KB | **Configurable spoilers** (default 16 lines) + **100 KB UTF-8 bypass** up to 1 MB auto |
+| **Canvas text documents** | No one-click Copy button | **Injected Copy button** reading un-virtualized full text (CodeMirror 6 / DOM / fiber) |
+| **Usage quotas (5h / Wk)** | Hidden on `/usage`, no session delta | **Top & bottom bars inside the input pill**, hover readouts, live timer, char count & `+Δ%` |
+| **Model selection** | Resets between chats or reloads | **Silent Default Model & Reasoning Lock** + right-click pin + `🔒` tooltip badge |
+| **Left sidebar** | ~30 recent chats, fixed width, no sorting | **All cached chats merged seamlessly**, 4 sort modes, edge-zone glide, Golden-Ratio size bars |
+| **Background chats** | No reliable cue when closed chats finish | **Multi-chat sidebar glow + sparkle + timer** + accurate completion Web Audio chimes |
+| **Backups & portability** | No built-in local export with media/files | **Zero-dependency ZIP v2 export & merge-safe import** (chats + WebP images + binary files) |
+| **Privacy & trust** | — | **100% local**, zero external servers/telemetry, zero `innerHTML`/`eval`, **41 live self-tests** |
+
+---
+
+## ✨ Feature Overview
+
+### 1. Adaptive Right Minimap & Instant Navigation
+- **3 density modes:** *Short cards* (prompt + answer preview for short chats), *Fill* (full-height balanced rows), and *Hover-Pan* (smooth cursor-driven panning with edge fades for 100+ turn chats).
+- **4px Overview Rail:** Color-coded ticks highlight code (blue), images/video (green), files (cyan), and archived `[X]` turns (red) beside a live viewport thumb.
+- **Timeline scrubbing & jump flash:** Click-and-drag across the minimap to scrub smoothly; clicking any turn scrolls directly to it with a brief gradient highlight.
+- **Rich turn badges & hover previews:** Compact pills for code language/lines, media counts, file extensions (`JS`, `PDF`, `ZIP`, etc.), and `[X]` status; hover reveals prompt, reply excerpt, model, generation time, and char count.
+- **Docking & partial-cache alert:** Drag to resize (`272–460 px`, double-click resets), toggle anytime via `Ctrl+Shift+M`, and catch uncached earlier turns via the one-click `↑ Not fully cached · Load earlier` bar.
+
+### 2. Local IndexedDB Vault, Offline History Mode & Zero-Dependency ZIP Backups
+- **Unified local vault (`gch_vault_v1` v2):** Stores full prompts, full Markdown responses, code blocks, SHA-256 deduplicated WebP images (`≤1280 px`), and full AI/user/Studio files right in your browser.
+- **Deleted & edited turn tracking (`[X]`):** Automatically saves previous versions whenever you edit a prompt, regenerate an answer, or Gemini drops turns—with built-in protection against off-screen Markdown table unmounts.
+- **Embedded Offline History Mode + Search:** Browse and full-text search all cached chats with highlighted matches directly in the right sidebar—even on Gemini error/stub pages or after a chat is deleted online.
+- **1-2-3 Click Reader:** Hover to preview, click to pin a full-height scrollable Reader (rendered Markdown, dynamic-fence code blocks, cached WebP images, downloadable/copyable files), click again or press `Esc` to close; one-click **Copy Prompt / Answer / Both**.
+- **Pure-JS ZIP v2 export & merge-safe import:** Packages `backup.json` + `images/*.webp` + `files/*` into a portable `.zip` with zero external libraries; re-importing merges cleanly by timestamp without wiping local history or duplicating files.
+- **Indexing & Two-Step Trash:** One-click full-history indexing for the current chat (`⇪`) or all sidebar chats (`Esc` to stop); safe Trash menu pauses re-saving on the cleared open chat, offers *"ZIP ↓ Backup first"*, and sweeps orphaned images and files automatically.
+
+### 3. Smart Code, File, Canvas & Prompt Spoilers
+- **Configurable line-limit spoilers (default `16` lines):** Collapses tall code blocks, long user prompts, and inline generated files with fade masks, line counts, global Expand/Collapse All, and in-block *"Return to start"* buttons.
+- **Auto-open & 100 KB truncation bypass:** Automatically opens visible generated file chips, detects Gemini's 100 KB UTF-8 cutoff (including Cyrillic and CJK byte boundaries), and hydrates full files up to 1 MB into collapsible spoilers + IndexedDB cache (manual **Load full** button for 1+ MB files).
+- **One-click Copy for Inline Files & Canvas:** Places a native-style **Copy** pill on inline file viewers *and* on Gemini's editable **Canvas** text/document viewers (reading full un-virtualized content from CodeMirror 6, `<textarea>`, DOM, or React fiber).
+- **User uploads & Studio file capture:** Archives non-image files dropped or pasted into the composer (strictly ignoring minimap/sidebar drops) and Studio sidebar files with binary-safe `Blob` storage for PDF, ZIP, and DOCX.
+
+### 4. In-Pill 5h/Weekly Usage Bars & Default Model Lock
+- **Organic composer-integrated bars:** Thin top (`5h` rolling window) and bottom (`Weekly`) progress bars integrated directly into the composer pill with smooth multi-stop color ramps and elapsed-window tick marks.
+- **Edge-hover details & quick refresh:** Hover top/bottom pill edges for exact `%` used, reset countdown + local reset time, elapsed window `%`, and sync age; click to force-refresh or `Ctrl/Cmd+Click` to open `/usage` (supports Free, Pro, Ultra, and `/u/N/` multi-accounts).
+- **Live generation HUD:** Animated rainbow flow, active model name, elapsed timer, live char counter, and post-generation `+Δ%` session delta inside the pill (hides immediately when you start typing).
+- **Default Model & Reasoning Level Lock:** Silently enforces your preferred model and thinking level across new chats and reloads; 4-mode cycle (`Usage` / `Usage + Lock` / `Lock only` / `Off`), right-click to pin the current model, plus a `🔒` indicator injected into Gemini's native model tooltip.
+
+### 5. Left Sidebar Makeover
+- **All cached chats seamlessly merged:** Shows every cached IndexedDB chat right below Gemini's 30 native rows using CSS `order`, keeping Gemini's native `...` menus intact on native chats.
+- **4 sort modes & Edge-zone glide:** Cycle *Default (Gemini)*, *Most messages ↓*, *Fewest messages ↑*, and *Recently updated* from the `"All"` header, plus optional smooth cursor-edge scrolling on long lists.
+- **Resizable & tidy top navigation:** Drag the right edge (`190–520 px`, double-click resets), collapse top links into a 2-column grid or 1-row icon strip, and lock the header so only the chat list scrolls.
+- **Golden-Ratio equalizer size bars & hover previews:** Pixel-locked logarithmic indicators (Color / B&W / Off) never stretch on wide sidebars; hover any chat for exact turn count and a full last-turn preview without overlapping native tooltips.
+
+### 6. Multi-Chat Background Completion & Web Audio Cues
+- **Concurrent background tracking:** Launch prompts in multiple chats and switch away—each working chat displays animated equalizer bars, a glowing border, a pulsing `✦` sparkle, and a live elapsed timer in the sidebar.
+- **Accurate closed-chat completion:** Hybrid passive `executeGraphqlStream` readyState 2/3 monitoring + Relay SSR confirmation + sidebar state checks clear glows and notify you the moment each background chat finishes—without cross-chat stealing or false triggers.
+- **Zero-dependency Web Audio chimes:** 4 synthesized **Start** chimes + 4 **Done** chimes (+ Off) generated natively via Web Audio API.
+
+### 7. Workspace Ergonomics, Localization & Diagnostics
+- **Wide Chat mode:** Expands chat prose to full width while keeping code blocks and file viewers cleanly centered at `80%`.
+- **Independent 3-zone zoom (`70%–150%`):** Scale Left sidebar, Chat text, and Right minimap independently (click zone icon to reset).
+- **Quality-of-life polish:** Hide disclaimer toggle, zoom-aware auto-lifting *"Answer now"* button, smooth prompt-send auto-scroll, full **Dark & Light** theme support, and full **EN + RU** UI (plus localized quota/time labels for UK, DE, ES, and ZH).
+- **41 built-in self-tests (`Alt+Shift+D`):** Runs live DOM, visual, flow, and vault checks and copies a compact, privacy-safe JSON diagnostic report (zero chat content included).
+
+<details>
+<summary><strong>🔧 Technical Architecture & New Gemini Layout Engineering Notes (for developers)</strong></summary>
+
+- **New React + Relay + Base UI DOM hooks:** Targets `[data-chat-scrollport]`, `[data-chat-composer-dock]`, `article > div > div[id]`, `section[data-test-id="user-query"]`, `section[data-test-id="model-response"]`, `[data-test-id="side-nav"]`, `[data-testid="code-block"]`, `[data-testid="older-turns-placeholder"]`, and `[data-base-ui-backdrop]`.
+- **Relay streaming XHR (`executeGraphqlStream`) teardown handling:** Gemini closes streams via `xhr.abort()`, wiping `status` (`200 → 0`) and `responseText` before `loadend`. `patchXhrCtor()` passively samples `readyState` 2/3 progress to capture `chatId`, byte counts, and `"hasNext":false` / `"SETTLED"` end markers before teardown, backed by per-stream Relay SSR chunk parsing with normalized `__ref` resolution.
+- **Performance discipline:** Zero-overhead cold start, scoped `MutationObserver`s, `content-visibility: auto`, O(1) FNV-64 content fingerprinting, FIFO memory caps on all caches/sets, and GPU-composited `transform`/`opacity` animations only.
+- **Safe DOM & Storage:** Single self-contained file (`12,481` lines), zero external libraries, zero `innerHTML`/`outerHTML`/`insertAdjacentHTML`/`eval`/`new Function`; epoch and deleted-chat async race guards across IndexedDB writes.
+
+</details>
+
+---
+
+## 📦 Installation
+
+1. Install **[Tampermonkey](https://www.tampermonkey.net/)** *(recommended)* or **[Violentmonkey](https://violentmonkey.github.io/)** in Chrome, Edge, Firefox, or Brave.
+2. Install **Gemini Power UI**:
+   - **GitHub Releases:** Download/open the latest `.user.js` from **[Releases](https://github.com/asimoneo/Gemini-Power-UI/releases/latest)** *(or raw script from `main`)*.
+   - **Greasy Fork:** *(insert your Greasy Fork link here)*
+3. Open or reload **[gemini.google.com](https://gemini.google.com/)** — everything activates automatically.
+
+> [!TIP]
+> First time opening a long existing chat? Click the **`⇪` (Index chat)** button in the minimap header—or the yellow **`↑ Not fully cached · Load earlier`** bar—to cache its full earlier history into IndexedDB.
+
+---
+
+## ⌨️ Shortcuts & Controls
+
+| Action | Shortcut / Interaction |
+| :--- | :--- |
+| Toggle right minimap sidebar | `Ctrl + Shift + M` / `Cmd + Shift + M` |
+| Run 41 self-tests & copy privacy-safe debug JSON | `Alt + Shift + D` |
+| Pin / unpin Reader panel or cancel indexing | `Click` turn / `Esc` |
+| Pin current Gemini model as default | `Right-click` Usage/Lock button in minimap header |
+| Refresh 5h / Weekly usage immediately | `Click` top or bottom composer pill edge |
+| Open `/usage` in a new tab | `Ctrl + Click` / `Cmd + Click` composer pill edge |
+| Reset left sidebar or right minimap width | `Double-click` resize handle |
+| Reset Left / Chat / Minimap zoom to `100%` | `Click` the zone icon in the minimap size bar |
+
+---
+
+## 🔒 Security & Permissions Audit (`v1.4.41`)
+
+- **100% local, zero telemetry, zero external servers:** All chats, images, files, and settings live strictly inside your browser's IndexedDB (`gch_vault_v1`) and userscript storage.
+- **`GM_xmlhttpRequest`** (`@connect googleusercontent.com, gstatic.com, usercontent.google.com, lh3.google.com, googleapis.com`): Used exclusively to fetch images and generated files from your own Gemini chats (bypassing CORS and the 100 KB preview truncation) for local caching, full spoilers, and `.zip` backups. **Never called outside `gmFetchImageBlob()` — declared at Line 54, sole allowlisted call site inside `fetchImageRawBlob()` at Line 74.**
+- **`unsafeWindow`**: Used solely for transient `Export → Download` file capture and passive read-only observation of background `executeGraphqlStream` completion.
+- **`GM_getValue` / `GM_setValue`**: Persists local UI settings (line limit, widths, zoom scales, sort mode, sound IDs, pinned default model).
+- **Zero unsafe sinks:** No `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `eval`, or `new Function` anywhere in the codebase.
+
+**Bug Reports & Feedback:** [GitHub Issues](https://github.com/asimoneo/Gemini-Power-UI/issues) · [Telegram @asimo](https://t.me/asimo) *(tip: press `Alt+Shift+D` first to copy the privacy-safe diagnostic JSON)*.
+
+---
+---
+
+<a id="-русская-версия"></a>
+<div align="center">
+
+# ⚡ Gemini Power UI — Русская версия
+
+**Превращает `gemini.google.com` в быстрое рабочее пространство с локальным архивом для ежедневной работы.**  
+*Адаптивная миникарта · Локальный архив IndexedDB и ZIP-бэкапы · Умные спойлеры кода, файлов и Canvas · Лимиты 5ч/нед. и фиксация модели · Полная прокачка левой панели*
 
 </div>
 
 ---
 
-## 🇬🇧 English
+### Зачем нужен Gemini Power UI?
 
-### 😩 The Pain You Know Too Well
+При ежедневной работе со стандартным сайтом Gemini постоянно мешает целый набор мелких, но утомительных ограничений. Чат зажат в узкой колонке без карты сообщений, поэтому поиск нужного ответа превращается в слепую прокрутку мимо огромных блоков кода. Сгенерированные файлы обрезаются на 100 КБ (а на кириллице — ещё раньше), в текстовых окнах Canvas нет кнопки быстрого копирования, а правка запроса или перегенерация тихо стирает прошлую версию ответа. Модель и уровень рассуждений постоянно сбрасываются, лимиты за 5 часов и неделю спрятаны на отдельной странице, левая панель показывает лишь ~30 последних чатов без сортировки и оценки их объёма, а при переключении из генерирующего чата непонятно, когда он наконец закончит.
 
-Picture this: you're 40 turns deep into a debugging session with Gemini.
-* You want to re-read that one prompt from 25 minutes ago, so your mouse wheel gets a full cardio workout scrolling past **14 uncollapsed 600-line code blocks**.
-* You edit a prompt (or Gemini hiccups and trims a thread), and your earlier draft or a 300-line answer just vanishes into the void with no way to recover it—let alone read your chats when Gemini throws an error page or you're offline.
-* You open a new tab, type a massive technical prompt, hit Enter… and only *after* a breezy 2-paragraph hallucination realize **Google silently switched your model back to a lighter default**.
-* You're using a widescreen monitor, yet Gemini insists on squeezing your code into a narrow little newspaper column in the middle of the screen.
-* Meanwhile, the left sidebar truncates every chat title to `"Fix the thing in..."`, refuses to let you resize it, and proudly dedicates two full rows at the bottom to reminding you what city your IP address is in. (Thanks, Google, I know where I live.)
-* And you have no idea if you're at 12% or 98% of your 5-hour quota until you hit a brick wall mid-task.
-
-**Gemini Power UI** fixes all of that in a single zero-dependency userscript.
+**Gemini Power UI** решает всё это в одном лёгком скрипте без внешних библиотек. Свободно перемещайтесь по чатам на 200+ сообщений через **Адаптивную миникарту справа и мгновенную навигацию**, храните переписки, картинки и файлы в **Локальном хранилище IndexedDB, офлайн-архиве истории и ZIP-бэкапах без зависимостей** и наведите порядок в длинных ответах с помощью **Умных спойлеров кода, файлов, Canvas и длинных запросов**. Держите процесс под контролем благодаря **Лимитам 5ч/неделя в строке ввода и фиксации модели по умолчанию**, **Прокачке левой панели Gemini** и **Отслеживанию фоновой генерации в нескольких чатах со звуковыми сигналами** — всё это дополнено **Эргономикой рабочего пространства и комфортом чтения**, **Локализацией, темами и самодиагностикой**, а также полностью локальной **Приватностью, безопасностью и производительностью**.
 
 ---
 
-### 🚀 Every Feature, Explained
+### ⚡ Стандартный Gemini vs. Gemini Power UI
 
-#### 🗺️ 1. Adaptive Right Minimap & Dialogue Scrollbar
-A docked, resizable (`272–460 px`, double-click to reset) navigation panel that automatically adapts to both **chat length** and **your chosen text scale**:
-* **📄 Short chats — Content-Rich Capped Cards:** No giant empty gray rectangles. Cards show your wrapped prompt in bold, a clean divider, Gemini's reply excerpt, and code/media/file pills, capped cleanly so 2–3 turn chats stay tidy.
-* **📏 Medium chats — Edge-to-Edge Fill:** Every turn occupies 100% of the sidebar height cleanly on a single line.
-* **🏎️ Long chats — Scrollbar-Free Proportional Hover-Pan:** Tired of scrolling a scrollbar? Sweep your pointer vertically across the rail and the full-size readable rows glide smoothly from Turn 1 to the end (with 36 px edge deadzones, instant freeze on click so you never misclick, and auto-tracking of your active turn when idle).
-* **📍 4 px Global Overview Rail:** In Hover-Pan mode, a micro-rail on the left edge shows your viewport position plus subtle color ticks marking turns with **code**, **media**, **generated files**, or **removed/edited history (`✕`)**.
-* **🎯 Live Progress, Scrubbing & Rich Previews:** Shows an inside-left progress bar for every turn currently on screen, supports click-and-drag scrubbing through the whole chat, flashes the target turn on smooth jump, and displays an instant preview popup with turn number, **model name, generation duration, character count**, code language/line counts, file types, and image/video badges.
-* **🙈 Clean Native Integration:** Hides Gemini's redundant chat scrollbar while docked, shifts top-right buttons cleanly out of the way, and collapses via an icon mimicking Gemini's own sidebar toggle (reopen anytime via the slim edge tab—even on empty or error pages).
-
-#### 💾 2. Local IndexedDB Vault, Offline History Mode & ZIP Backups
-Gemini lazy-loads older turns as you scroll up—and overwrites edits without keeping a history. **Gemini Power UI** backs up everything locally in your browser:
-* **🗄️ Unified IndexedDB Vault (`gch_vault_v1`):** Stores complete prompts, full Markdown answers, fenced code blocks, file badges, generation stats, and WebP-compressed chat images (≤1280 px, SHA-256 deduplicated). Legacy `v1.2.x` `localStorage` caches migrate automatically on first load.
-* **📚 Embedded Offline History Mode (`↺`) & Full-Text Search:** Browse your entire archived chat library directly inside the right sidebar—even offline or when Gemini fails to load. Instant full-text search scans chat titles, prompts, responses, and code with highlighted matches (`<mark>`) and auto-scrolls straight to the first match inside the Reader.
-* **📖 Full-Height Interactive Reader:** Click any archived, removed, or History Mode turn to pin a full-height Reader drawer with formatted code blocks, cached WebP images, generation stats, and one-click **Copy Prompt / Answer / Both** buttons.
-* **🛡️ Removed & Edited Turn Tracking (`✕`):** Preserves earlier unloaded history, detects deleted turns and edited prompts/replies, and archives superseded versions cleanly without duplicating streaming chunks.
-* **📦 Zero-Dependency ZIP Backup & Merge-Safe Import (`ZIP ↓` / `ZIP ↑`):** Built-in pure-JS ZIP codec exports `backup.json` + deduplicated `images/*.webp` and safely merges `.zip` or `.json` backups back into your vault without overwriting newer turns.
-* **⇈ / ☰↑ Smooth Deep Indexing:** Index the full current chat (`⇈`) or batch-index all left-sidebar chats (`☰↑`, `Esc` to stop) with non-blocking chunked extraction and a reminder bar whenever earlier turns haven't been indexed yet.
-* **🗑 Two-Step Cache Trash Menu:** Clear only the current chat or wipe the entire vault with live size stats (`MB` + chat count), automatic orphan image cleanup, and a **Backup first** safeguard.
-
-#### 🗜️ 3. Code Block, Prompt & Generated-File Spoilers (Shared Line Limit)
-* **✂️ Instant Pre-Paint Collapse:** Long code blocks collapse cleanly to your chosen line limit (default `10L`, configurable `1–200` via the `10L` button) before they ever lag your scroll.
-* **📌 Sticky Expanded Headers:** When you open a 900-line block, its header sticks to the top of the viewport, complete with line count (`· 900 lines`), a **"Jump to top of block"** button, and a clickable faded bottom edge with a chevron.
-* **⇕ Expand / Collapse All:** Toggle every code block in the conversation at once.
-* **💬 Unclamped User Prompts:** Overrides Gemini's rigid 4-line user prompt truncation so your own prompts follow the exact same shared line limit.
-* **📎 Generated-File Preview Polish:** Adds one-click **Copy** buttons and line-count badges directly into Gemini's generated-file preview headers, plus file-type badges on minimap rows.
-
-#### 🔒 4. Flexible Default Model Lock & Pill-Integrated 5h / Weekly Usage Bar
-Packed neatly into the **Limits (`⏲`)** 4-state button (`Usage` → `Usage + Lock [L]` → `Lock only [M]` → `Off`):
-* **📊 Pill-Integrated Usage Bars:** Built directly into the **top (5h)** and **bottom (Weekly)** edges of Gemini's input pill—zero wasted vertical space.
-  * Smooth multi-stop color ramps with subtle ambient glow and elapsed-window pace ticks.
-  * Hover either edge to reveal exact percentages, window pace, and reset countdowns for both **5h** and **Weekly (7d)** pools.
-  * While Gemini is generating, transforms into a live animated gradient tracking **active model**, **elapsed time**, and **character count**, then displays the exact 5h quota delta (`+X%`) right after finishing.
-  * Click either edge to force-refresh (`Ctrl+click` opens `/usage`).
-* **🔐 Zero-Hardcode Default Model Lock:** Google renames models every other Tuesday, so nothing is hardcoded.
-  * Passively memorizes whatever model **and** reasoning level (e.g. `Neon High`) you pick manually (mouse click or `Ctrl+Shift+M`).
-  * Silently re-applies your choice on reloads and chat switches (masking Angular menu flicker) and skips locked/out-of-quota options so it never loops.
-  * **How to change your default:** Just pick another model in Gemini's normal menu—or **Right-click** the `⏲` button to pin the currently active model immediately.
-  * Injects a subtle `🔒 Pre-selected by mod` note right into Gemini's native hover tooltip over the model switcher.
-
-#### 🎛️ 5. Left Sidebar Makeover (100% Modular)
-Controlled by two clean Row 2 buttons: **`#`** (chat sizing) and **`◧`** (layout mods & previews).
-* **↔️ Resizable Left Sidebar:** Drag the right edge (`190–520 px`, double-click to reset).
-* **🔽 Top Menu & Notebooks Spoilers:** Packs the top menu into 2 buttons per row—or collapses it into a single row of icons. Gives **Notebooks (`Блокноты`)** the same clean 2-per-row / collapsible spoiler.
-* **🧹 Relocated History & Geo Buttons:** Moves the full-row **Activity** item into an organic circular icon right next to top **Search** beside the Gemini logo, and shrinks the 2-line **Geo** footer into a subtle map-pin icon beside **Settings** (hover shows city/IP info, click refreshes location).
-* **🎨 3-State Chat Size Cards (`#`):** Instantly spot massive threads vs. quick one-offs (with subtle dashed outlines for uncached chats):
-  1. **Color stripes** (tier-tinted cards with per-message stripes)
-  2. **Line-free B&W proportional fill (`G`)** (calm monochrome horizontal fill scaled smoothly by message count + bolder titles on heavy chats)
-  3. **Off**
-* **⚡ Instant (0 ms) Flash-Free Previews:** Hovering any left-sidebar chat immediately shows its full untruncated title, turn count, and last message—while cleanly suppressing Gemini's lagging native tooltips so nothing flashes during fast mouse flicks.
-
-#### 🛋️ 6. Workspace Polish, Audio & Performance
-* **🖥️ Wide Chat (`↔`):** Breaks Gemini's narrow column constraints so text, tables, and code actually use your monitor.
-* **🔍 Independent Text Zoom (`70%–150%`):** Separate `− / +` controls for **Left Sidebar (`✦`)**, **Chat (`T`)**, and **Minimap (`◫`)**. Click any icon to reset to `100%`.
-* **ⓘ Hide Disclaimer:** Hides the footer disclaimer while keeping comfortable breathing room (`28 px`) under the input pill.
-* **🔔 Built-in Web Audio Cues (`▷` / `🔔`):** 4 distinct synthesized chimes each for **generation start** and **generation complete**—look away from the tab while Gemini thinks for 3 minutes and hear when it's done.
-* **🚀 Smooth Scrolling & Zero-Reflow Performance:** Keeps the `"Answer now"` button lifted safely above the input pill, coordinates cleanly with Gemini's native post-send scroll, uses `content-visibility: auto` + `IntersectionObserver`, and avoids layout thrashing on 100+ turn chats.
-* **🌍 Lightweight Multilingual Core:** Uses browser-native `Intl` APIs + a lean dictionary (`EN`, `RU`, `UK`, `DE`, `ES`, `ZH`) and icon-first DOM selectors.
+| Ежедневная боль | Стандартный `gemini.google.com` | С **Gemini Power UI** |
+| :--- | :--- | :--- |
+| **Длинные диалоги** | Узкая колонка, слепая прокрутка | **Адаптивная миникарта справа** (3 режима плотности, hover-pan, скраббинг, 4px шкала) |
+| **Удалённые / правки** | Прошлые версии исчезают бесследно | **Автоархив `[X]` версий** + полнотекстовый поиск и офлайн-Ридер в 1-2-3 клика |
+| **Код и большие файлы** | Простыни кода; обрезка файлов на 100 КБ | **Спойлеры по лимиту строк** (16 по умолч.) + **обход 100 КБ UTF-8** до 1 МБ авто |
+| **Текстовый Canvas** | Нет кнопки быстрого копирования | **Кнопка «Копировать»** читает весь текст без обрезки виртуализацией (CodeMirror 6 / DOM / fiber) |
+| **Лимиты (5ч / Нед.)** | Спрятаны на `/usage`, нет дельты | **Полоски прямо в капсуле ввода**, детали по наведению, таймер, символы и `+Δ%` |
+| **Выбор модели** | Сбрасывается в новых чатах | **Тихая фиксация модели и уровня рассуждений** + закрепление по ПКМ + отметка `🔒` |
+| **Левая панель** | ~30 чатов, фикс. ширина, без сортировки | **Все кэшированные чаты в одной ленте**, 4 сортировки, плавный скролл у краёв, полоски размера |
+| **Фоновые чаты** | Неясно, когда закрытый чат закончил | **Подсветка + искра `✦` + таймер** на каждом чате + точный звук завершения |
+| **Бэкапы и перенос** | Нет локального экспорта с медиа | **ZIP v2 экспорт и безопасный импорт без библиотек** (чаты + WebP + бинарные файлы) |
+| **Приватность** | — | **100% локально**, ноль телеметрии и серверов, ноль `innerHTML`/`eval`, **41 автотест** |
 
 ---
 
-### 🕹️ Controls Cheat Sheet
+### ✨ Полный обзор возможностей
 
-| Row | Button | What it does |
-| :---: | :---: | :--- |
-| **1** | `⇈` / `☰↑` / `🗑` / `↺` | Index current chat / Index ALL chats (`Esc` stops) / Cache trash menu / Offline History Archive |
-| **1** | `10L` / `⇕` / `↔` | Set shared line limit (`1–200`) / Expand or collapse all code / Toggle Wide Chat |
-| **1** | `▷` / `🔔` / `◫` | Cycle Start sound (`1–4`/off) / Cycle Done sound (`1–4`/off) / Hide right minimap |
-| **2** | `#` | Cycle left chat sizing: **Color stripes** → **B&W fill** (`G`) → **Off** |
-| **2** | `◧` | Cycle left sidebar: **Mods + Previews** → **Mods** (`M`) → **Previews** (`T`) → **Off** |
-| **2** | `⏲` | **Click:** `Usage` → `Usage+Lock` (`L`) → `Lock` (`M`) → `Off` · **Right-click:** pin current model |
-| **2** | `ⓘ` | Hide/show Gemini's bottom disclaimer |
-| **2** | `✦` `T` `◫` `− +` | Independent text zoom for Left bar, Chat, and Minimap (click icon to reset) |
+#### 1. Адаптивная миникарта справа и мгновенная навигация
+- **3 режима плотности:** *Короткие карточки* (превью запроса и ответа), *Заполнение* и *Hover-Pan* (плавный скролл движением курсора с мягким затуханием краёв для чатов на 100+ сообщений).
+- **4px обзорная шкала:** цветные метки отмечают код (синий), фото/видео (зелёный), файлы (бирюзовый) и удалённые/изменённые сообщения `[X]` (красный) рядом с индикатором видимой области.
+- **Скраббинг и подсветка перехода:** перетаскивайте курсор по миникарте как таймлайн; клик плавно переносит к нужному сообщению с короткой градиентной подсветкой.
+- **Бейджи и превью при наведении:** язык/строки кода, медиа, типы файлов (`JS`, `PDF`, `ZIP`), `[X]`, модель, время генерации и число символов.
+- **Гибкая панель и индикатор кэша:** изменение ширины (`272–460 px`, 2× клик — сброс), скрытие по `Ctrl+Shift+M` и кнопка `↑ Не весь чат в кэше · Загрузить`.
 
----
+#### 2. Локальное хранилище IndexedDB, офлайн-архив истории и ZIP-бэкапы без зависимостей
+- **Единая база (`gch_vault_v1` v2):** хранит полные тексты запросов и Markdown-ответов, код, WebP-картинки (`≤1280 px`, дедупликация по SHA-256) и полные файлы ИИ, пользователя и Studio прямо в браузере.
+- **Сохранение удалённых и изменённых сообщений (`[X]`):** архивирует прошлые версии при правке запроса, перегенерации или пропаже сообщений (с защитой от ложных дублей при скрытии Markdown-таблиц).
+- **Офлайн-архив + полнотекстовый поиск:** читайте и ищите по всем кэшированным чатам прямо в правой панели с подсветкой совпадений — даже на страницах ошибок Gemini.
+- **Ридер в 1-2-3 клика:** наведение — превью, клик — закреплённый прокручиваемый Ридер (Markdown, код, WebP, файлы) + копирование **Запроса / Ответа / Обоих** одной кнопкой.
+- **ZIP v2 экспорт и безопасный импорт:** собирает `backup.json` + `images/*.webp` + `files/*` без внешних библиотек; импорт аккуратно объединяет историю по времени без затирания и дублей.
+- **Индексация и двухшаговая корзина:** полная индексация текущего чата (`⇪`) или всех чатов слева (`Esc` — стоп); безопасная очистка с паузой автосохранения, кнопкой «ZIP ↓ Сначала бэкап» и автоудалением осиротевших файлов и картинок.
 
-### 📦 Installation
+#### 3. Умные спойлеры кода, файлов, Canvas и длинных запросов
+- **Настраиваемый лимит строк (по умолчанию `16`):** сворачивает длинный код, длинные запросы и встроенные файлы с градиентом, счётчиком строк, общим переключателем и кнопкой «К началу блока».
+- **Автораскрытие и обход обрезки 100 КБ:** открывает видимые чипы файлов, определяет обрезку Gemini по UTF-8 байтам (включая кириллицу/CJK) и подгружает полные файлы до 1 МБ в спойлер и кэш (для 1+ МБ — кнопка **«Загрузить»**).
+- **Кнопка «Копировать» для файлов и Canvas:** работает и во встроенных просмотрщиках файлов, и в редактируемых текстовых окнах **Canvas** (читает весь текст без обрезки виртуализацией из CodeMirror 6, `<textarea>`, DOM или React fiber).
+- **Файлы пользователя и Studio:** сохраняет не-графические файлы при перетаскивании/вставке в поле ввода (игнорируя миникарту и сайдбар) и файлы из панели Studio в бинарно-безопасном `Blob` (без порчи PDF/ZIP/DOCX).
 
-1. Install [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
-2. Install directly from **[GreasyFork](https://greasyfork.org/ru/scripts/606781)** (recommended for automatic updates) or copy the script from this **[GitHub repository](https://github.com/asimoneo/Gemini-Power-UI)**.
-3. Open [gemini.google.com](https://gemini.google.com/) and enjoy a sane interface.
+#### 4. Лимиты 5ч/неделя в строке ввода и фиксация модели по умолчанию
+- **Полоски прямо в капсуле ввода:** верхняя (`5ч`) и нижняя (`Неделя`) полоски с плавным цветовым градиентом и засечками прошедшего времени окна.
+- **Детали по наведению:** точный `%`, таймер и местное время сброса, доля окна и возраст данных; клик обновляет, `Ctrl/Cmd+Клик` открывает `/usage` (Free, Pro, Ultra и `/u/N/`).
+- **Живой HUD генерации:** плавное переливание, модель, таймер, счётчик символов и дельта `+Δ%` после завершения (прячется сразу, как начинаете печатать).
+- **Фиксация модели и уровня рассуждений:** тихо выставляет вашу модель в новых чатах и после перезагрузки; 4 режима по клику, ПКМ закрепляет текущую модель, отметка `🔒` в родной подсказке Gemini.
 
-### 🔐 Privacy, Permissions & Credits
-* **100% local:** Zero external servers, zero telemetry, zero `@require`, zero `innerHTML`.
-* **Storage:** Preferences stay in `GM_setValue`; your full chat archive and WebP images stay locally in your browser's IndexedDB (`gch_vault_v1`).
-* **Usage bar:** When enabled, only fetches your own `gemini.google.com/usage` page using your existing browser session.
-* **`GM_xmlhttpRequest` (`googleusercontent.com`, `gstatic.com`):** Used **exclusively** inside `gmFetchImageBlob()` to download images from your own Gemini chats past `<canvas>` CORS limits for local WebP caching and `.zip` backups. Exact line numbers are audited right at the top of the script.
-* **Built with ❤️ (and mild rage at narrow columns):** Fully vibecoded inside Gemini Web using **Neon High**.
-* Feedback & bug reports: [GitHub Issues](https://github.com/asimoneo/Gemini-Power-UI/issues) · [GreasyFork Feedback](https://greasyfork.org/ru/scripts/606781/feedback)
+#### 5. Прокачка левой панели Gemini
+- **Все чаты из кэша в одном списке:** отображает все кэшированные чаты под 30 нативными строками через CSS `order` (родные меню `...` на нативных чатах сохраняются).
+- **4 сортировки и плавный скролл у краёв:** *По умолчанию*, *Больше сообщений ↓*, *Меньше сообщений ↑*, *Недавно обновлённые* + отключаемый **Edge-zone glide**.
+- **Изменение ширины и чистое верхнее меню:** перетаскивание края (`190–520 px`, 2× клик — сброс), сворачивание верхних ссылок в 2 колонки или 1 строку иконок, фиксированная шапка.
+- **Полоски размера по золотому сечению и превью:** цветные / ЧБ / выкл индикаторы длины (не растягиваются на широкой панели), точный счётчик и превью последнего диалога при наведении.
 
----
-
-## 🇷🇺 Русский
-
-### 😩 Знакомая боль?
-
-Представьте: вы уже на 40-м сообщении долгой отладки в Gemini.
-* Нужно найти тот самый запрос 25-минутной давности — и ваш палец делает кардио-тренировку на колёсике мыши, прокручивая **14 развёрнутых простыней кода по 600 строк**.
-* Вы отредактировали промпт (или Gemini сглючил и обрезал ветку), и прежний вариант вопроса или ответ на 300 строк бесследно исчез — а если у Gemini упала страница или пропал интернет, вы вообще не можете открыть свои чаты.
-* Вы открываете новый чат, пишете огромный технический промпт, жмёте Enter… и только по поверхностному ответу на два абзаца понимаете, что **Google втихую сбросил модель обратно на базовую**.
-* Перед вами широкий монитор, но Gemini упорно жмёт код и таблицы в узкую газетную колонку по центру экрана.
-* Левая панель обрезает все названия чатов до `"Сделай так чтобы..."`, не даёт изменить свою ширину и гордо тратит две строки внизу, чтобы напомнить, из какого города ваш IP. *(Спасибо, Google, я и так в курсе, где сижу.)*
-* А сколько осталось от 5-часового лимита — 12% или уже 98% — вы узнаёте только в момент внезапного блока посреди задачи.
-
-**Gemini Power UI** решает всё это одним автономным скриптом без внешних зависимостей.
+#### 6. Фоновая генерация в нескольких чатах, эргономика и диагностика
+- **Несколько закрытых чатов одновременно:** бегущие полоски, свечение, искра `✦` и таймер на каждом работающем чате + точное завершение без ложных срабатываний (`executeGraphqlStream` до `xhr.abort()` + Relay SSR) и по 4 встроенных сигнала **Старт / Готово** на Web Audio API.
+- **Комфорт чтения:** **Широкий чат** (код и файлы аккуратно центрированы на `80%`), независимый масштаб 3 зон (`70%–150%`), скрытие дисклеймера, автоподнятие «Ответить сразу» и плавный автоскролл.
+- **Темы, языки и 41 автотест:** тёмная/светлая темы, полный RU + EN интерфейс (+ UK/DE/ES/ZH подписи лимитов) и диагностика `Alt+Shift+D` без утечки текстов переписки.
 
 ---
 
-### 🚀 Подробно обо всех функциях
+### 📦 Установка и клавиши
 
-#### 🗺️ 1. Адаптивная правая миникарта-скроллбар
-Пристыкованная панель с изменяемой шириной (`272–460 px`, двойной клик — сброс), которая сама подстраивается под **длину диалога** и **ваш масштаб шрифта**:
-* **📄 Короткие чаты — информативные карточки:** Никаких гигантских пустых серых прямоугольников. В карточке аккуратно отображается жирный заголовок вашего запроса, разделитель, фрагмент ответа Gemini и бейджи кода/медиа/файлов (с умным ограничением максимальной высоты).
-* **📏 Средние чаты — заполнение на 100% высоты:** Все сообщения ровно заполняют панель от верха до низа в одну строку.
-* **🏎️ Длинные чаты — плавный Hover-Pan без прокрутки:** Не нужно крутить скроллбар внутри скроллбара. Просто ведите курсор сверху вниз — и полноразмерные читаемые строки плавно скользят от первого сообщения до последнего (мёртвые зоны 36 px по краям, мгновенная фиксация при клике без промахов и авто-слежение за текущим сообщением в покое).
-* **📍 4 px шкала глобального обзора:** В режиме Hover-Pan тонкая полоска слева показывает текущую позицию и цветные метки сообщений с **кодом**, **медиа**, **сгенерированными файлами** и **удалённой/изменённой историей (`✕`)**.
-* **🎯 Живой индикатор, scrub и превью:** Синяя полоска слева внутри пунктов показывает, какая часть сообщения на экране; зажатие и перетаскивание плавно крутит чат; клик мягко подсвечивает нужное сообщение; при наведении всплывает подробное превью с номером хода, **моделью, длительностью генерации, числом символов**, языками кода, файлами и медиа.
-* **🙈 Органичная интеграция:** Скрывает лишний родной скроллбар чата, аккуратно сдвигает верхние правые кнопки, сворачивается кнопкой в стиле самого Gemini и возвращается через тонкий язычок у правого края — даже на пустых страницах и страницах ошибок.
+1. Установите **[Tampermonkey](https://www.tampermonkey.net/)** *(рекомендуется)* или **[Violentmonkey](https://violentmonkey.github.io/)**.
+2. Установите последний `.user.js` со страницы **[Releases](https://github.com/asimoneo/Gemini-Power-UI/releases/latest)** *(или с Greasy Fork)*.
+3. Обновите **[gemini.google.com](https://gemini.google.com/)**.
 
-#### 💾 2. Локальное хранилище IndexedDB, офлайн-архив и ZIP-бэкапы
-Gemini подгружает старые сообщения лениво и затирает правки без истории. **Gemini Power UI** надёжно сохраняет всё локально в браузере:
-* **🗄️ Единая база IndexedDB (`gch_vault_v1`):** Хранит полные запросы, полные Markdown-ответы, блоки кода, бейджи файлов, статистику генерации и WebP-копии картинок из чатов (≤1280 px, дедупликация по SHA-256). Старый кэш `v1.2.x` из `localStorage` переносится автоматически при первом запуске.
-* **📚 Встроенный режим Истории (`↺`) офлайн и полнотекстовый поиск:** Просматривайте весь сохранённый архив прямо в правой панели — даже без сети или при сбоях Gemini. Мгновенный поиск ищет по названиям чатов, запросам, ответам и коду, подсвечивает совпадения (`<mark>`) и сам прокручивает Reader к первому найденному фрагменту.
-* **📖 Полноразмерный Reader-просмотрщик:** Клик по архивному, удалённому или найденному в Истории сообщению закрепляет панель чтения во всю высоту окна с блоками кода, кэшированными WebP-картинками, статистикой генерации и кнопками **Копировать Запрос / Ответ / Оба**.
-* **🛡️ Трекинг удалённых и изменённых сообщений (`✕`):** Бережёт непрогруженную раннюю историю, фиксирует удалённые ходы и правки промптов/ответов, отправляя прошлые версии в архив без дублей во время стриминга.
-* **📦 ZIP-бэкап и безопасный импорт без библиотек (`ZIP ↓` / `ZIP ↑`):** Встроенный чистый JS-кодек ZIP выгружает `backup.json` + дедуплицированные `images/*.webp` и объединяет `.zip`/`.json` бэкапы без затирания более свежих сообщений.
-* **⇈ / ☰↑ Плавная глубокая индексация:** Полная индексация текущего чата (`⇈`) или пакетный обход всех чатов слева (`☰↑`, остановка по `Esc`) с чанкованной обработкой без фризов и баннером-напоминанием, если выше ещё есть непроиндексированные сообщения.
-* **🗑 Двухшаговое меню очистки кэша:** Удаление только текущего чата или всей базы с отображением реального объёма (`МБ` и числа чатов), автоочисткой «осиротевших» картинок и кнопкой **Сначала бэкап**.
+| Действие | Клавиши / жест |
+| :--- | :--- |
+| Скрыть / показать правую миникарту | `Ctrl + Shift + M` / `Cmd + Shift + M` |
+| Запустить 41 автотест и скопировать JSON-отчёт | `Alt + Shift + D` |
+| Закрепить / закрыть Ридер или остановить индексацию | `Клик` по сообщению / `Esc` |
+| Закрепить текущую модель Gemini по умолчанию | `ПКМ` по кнопке лимитов в шапке миникарты |
+| Обновить лимиты / открыть `/usage` | `Клик` / `Ctrl + Клик` по краю строки ввода |
+| Сбросить ширину панели или масштаб `100%` | `2× клик` по границе / `Клик` по иконке зоны |
 
-#### 🗜️ 3. Спойлеры кода, длинных запросов и файлов (общий лимит строк)
-* **✂️ Сворачивание до отрисовки:** Длинные блоки кода сворачиваются по вашему лимиту (по умолчанию `10L`, настраивается `1–200` кнопкой `10L`) ещё до того, как начнут тормозить страницу.
-* **📌 Липкая шапка при раскрытии:** В открытом блоке кода шапка прилипает к верху экрана, показывает точное число строк (`· 900 строк`), кнопку **«К началу блока»**, а у свёрнутого блока работает кликабельная нижняя грань со стрелкой.
-* **⇕ Развернуть / свернуть всё:** Одним кликом управляет всеми блоками кода в чате.
-* **💬 Снятие лимита в 4 строки для ваших запросов:** Ваши длинные промпты перестают обрезаться на 4-й строке и подчиняются тому же общему лимиту строк.
-* **📎 Улучшение предпросмотра файлов:** Добавляет кнопку **Копировать** и счётчик строк прямо в заголовок предпросмотра сгенерированных файлов Gemini, а также бейджи типов файлов на миникарте.
-
-#### 🔒 4. Гибкая фиксация модели по умолчанию и полоска лимитов в поле ввода
-Живёт в 4-режимной кнопке **Лимитов (`⏲`)**: `Лимиты` → `Лимиты + Модель [L]` → `Только модель [M]` → `Выкл`.
-* **📊 Лимиты 5ч и Неделя прямо в гранях поля ввода:** Встроены в **верхнюю (5ч)** и **нижнюю (Неделя)** кромки поля ввода — не занимают лишней высоты экрана.
-  * Плавные многоступенчатые цветовые градиенты с мягкой подсветкой и рисками прошедшего времени окна.
-  * Наведение на любую грань раскрывает точные проценты, прогресс окна и время сброса для **5-часового** и **недельного (7д)** лимитов.
-  * Во время генерации превращается в живую анимацию с **именем модели**, **таймером** и **счётчиком символов**, а после завершения показывает точную дельту расхода (`+X%`).
-  * Клик по полоске — принудительно обновить (`Ctrl+клик` открывает `/usage`).
-* **🔐 Фиксация модели без зашитых списков:** Google переименовывает модели чаще, чем выходит погода, поэтому в коде нет жёстких имён.
-  * Скрипт сам запоминает любую модель **и** уровень рассуждений (например, `Neon Высокий`), выбранные вами кликом или через `Ctrl+Shift+M`.
-  * Тихо применяет выбор при обновлении страницы и смене чата (без мерцания меню), пропуская заблокированные/исчерпанные модели.
-  * **Как сменить модель по умолчанию:** Просто выберите другую в обычном меню Gemini — или нажмите **ПКМ** по кнопке `⏲`, чтобы мгновенно закрепить текущую.
-  * Добавляет аккуратную строку `🔒 Выбрано модом` прямо внутрь стандартной подсказки при наведении на переключатель модели.
-
-#### 🎛️ 5. Прокачка левой панели (всё отключается)
-Две аккуратные кнопки во втором ряду: **`#`** (визуализация размера чатов) и **`◧`** (моды и превью).
-* **↔️ Изменение ширины панели:** Тяните за правый край (`190–520 px`, двойной клик — сброс).
-* **🔽 Спойлеры верхнего меню и «Блокнотов»:** Верхнее меню укладывается по 2 кнопки в ряд или сворачивается в одну полоску иконок. Раздел **«Блокноты»** получает такой же аккуратный спойлер.
-* **🧹 Перенос «Истории действий» и «Гео»:** Кнопка **«История действий»** (раньше занимавшая целую строку) переезжает компактной иконкой к поиску рядом с логотипом Gemini, а двухстрочная геолокация сворачивается в аккуратную иконку-метку слева от настроек (наведение показывает город, клик обновляет).
-* **🎨 3 режима размера чатов (`#`):** Сразу видно, где 50 сообщений, а где один вопрос (ещё не проиндексированные чаты аккуратно помечены пунктиром):
-  1. **Цветные полосы** (цвет по объёму + штрихи по числу сообщений)
-  2. **Чистая Ч/Б заливка (`G`)** (никаких отвлекающих линий — только мягкая пропорциональная заливка от 12% до 100% + более жирный шрифт у крупных чатов)
-  3. **Выкл**
-* **⚡ Мгновенные превью (0 мс) без мерцания:** При наведении на любой чат слева моментально показывается его полный необрезанный заголовок, число сообщений и текст последнего обмена — при этом родные запаздывающие тултипы Gemini надёжно подавляются даже при быстром движении мышью.
-
-#### 🛋️ 6. Комфорт, звук и ускорение
-* **🖥️ Широкий чат (`↔`):** Убирает искусственные рамки ширины у текста, списков, таблиц и блоков кода.
-* **🔍 Раздельный масштаб текста (`70%–150%`):** Независимые `− / +` для **левой панели (`✦`)**, **чата (`T`)** и **миникарты (`◫`)**. Клик по иконке сбрасывает на `100%`.
-* **ⓘ Скрытие дисклеймера:** Убирает подпись под строкой ввода, сохраняя комфортный нижний отступ (`28 px`), чтобы поле ввода не «прилипало» к краю экрана.
-* **🔔 Звуковые сигналы Web Audio (`▷` / `🔔`):** По 4 встроенных ненавязчивых сигнала на **старт** и **завершение** ответа (никаких внешних аудиофайлов) — можно переключиться на другую вкладку, пока модель думает, и услышать, когда ответ готов.
-* **🚀 Плавность и отсутствие лагов:** Поднимает кнопку «Ответить сразу» над полем ввода, аккуратно работает с родным автоскроллом Gemini после отправки, использует `content-visibility: auto` + `IntersectionObserver` и не дёргает лишние reflow на длинных чатах на 100+ ходов.
-* **🌍 Лёгкая мультиязычность:** Нативный `Intl` для времени и чисел + компактный словарь (`RU`, `EN`, `UK`, `DE`, `ES`, `ZH`) и иконочные селекторы.
-
----
-
-### 🕹️ Шпаргалка по кнопкам
-
-| Ряд | Кнопка | Действие |
-| :---: | :---: | :--- |
-| **1** | `⇈` / `☰↑` / `🗑` / `↺` | Индексировать чат / ВСЕ чаты (`Esc` — стоп) / Меню очистки кэша / Офлайн-архив Истории |
-| **1** | `10L` / `⇕` / `↔` | Общий лимит строк (`1–200`) / Развернуть-свернуть весь код / Широкий чат |
-| **1** | `▷` / `🔔` / `◫` | Звук старта (`1–4`/выкл) / Звук финиша (`1–4`/выкл) / Скрыть правую миникарту |
-| **2** | `#` | Индикатор объёма чатов слева: **Цветные полосы** → **Ч/Б заливка** (`G`) → **Выкл** |
-| **2** | `◧` | Левая панель: **Моды + Превью** → **Моды** (`M`) → **Превью** (`T`) → **Выкл** |
-| **2** | `⏲` | **Клик:** `Лимиты` → `Лимиты+Модель` (`L`) → `Модель` (`M`) → `Выкл` · **ПКМ:** закрепить модель |
-| **2** | `ⓘ` | Скрыть/показать дисклеймер под строкой ввода |
-| **2** | `✦` `T` `◫` `− +` | Раздельный масштаб текста: левая панель, чат, миникарта (клик по иконке — сброс) |
-
----
-
-### 📦 Установка
-
-1. Установите [Tampermonkey](https://www.tampermonkey.net/) или [Violentmonkey](https://violentmonkey.github.io/).
-2. Установите скрипт напрямую с **[GreasyFork](https://greasyfork.org/ru/scripts/606781)** (рекомендуется для автообновлений) или возьмите исходник в этом **[репозитории GitHub](https://github.com/asimoneo/Gemini-Power-UI)**.
-3. Откройте [gemini.google.com](https://gemini.google.com/) и наслаждайтесь удобным интерфейсом.
-
-### 🔐 Приватность, разрешения и благодарности
-* **100% локально:** Никаких сторонних серверов, телеметрии, `@require` и `innerHTML`.
-* **Хранение:** Настройки лежат в `GM_setValue`, а полный архив чатов и WebP-картинки — локально в браузерной базе IndexedDB (`gch_vault_v1`).
-* **Полоска лимитов:** При включении обращается только к вашей собственной странице `gemini.google.com/usage` в рамках текущей сессии браузера.
-* **`GM_xmlhttpRequest` (`googleusercontent.com`, `gstatic.com`):** Используется **исключительно** внутри `gmFetchImageBlob()` для загрузки картинок из ваших собственных чатов Gemini в обход CORS `<canvas>` (для локального WebP-кэша и `.zip` бэкапов). Точные номера строк аудита указаны в шапке скрипта.
-* **Сделано с ❤️ (и лёгкой злостью на узкие колонки):** Полностью завайбкожено прямо в веб-версии Gemini на модели **Neon High**.
-* Баги и идеи: [GitHub Issues](https://github.com/asimoneo/Gemini-Power-UI/issues) · [Отзывы на GreasyFork](https://greasyfork.org/ru/scripts/606781/feedback)
+**Лицензия:** MIT · **Баг-репорты и предложения:** [GitHub Issues](https://github.com/asimoneo/Gemini-Power-UI/issues) · [Telegram @asimo](https://t.me/asimo)
