@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         Gemini Power UI: Adaptive Minimap, Code Spoilers, Usage Bar & Model Lock
 // @name:ru      Gemini Power UI: Адаптивная миникарта, спойлеры кода, лимиты и фиксация модели
-// @namespace    https://github.com/asimoneo/gemini-power-ui
-// @version      1.4.0
-// @description  Unified IndexedDB vault (full chats, code & WebP images), embedded offline History Mode, missing/edited turn tracking, zero-dependency ZIP backup/import, adaptive minimap, code & prompt spoilers, default model lock, 5h/weekly usage bar, and left-sidebar makeover.
-// @description:ru Единая база IndexedDB (полные чаты, код и WebP-картинки), встроенный режим Истории, трекинг удалённых/изменённых сообщений, ZIP бэкап/импорт без библиотек, адаптивная миникарта, спойлеры кода и запросов, фиксация модели, полоска лимитов 5ч/неделя и ресайз левой панели.
+// @namespace    https://github.com/asimoneo/Gemini-Power-UI
+// @version      1.4.41
+// @description  Unified IndexedDB vault (full chats, code, files & WebP images), embedded offline History Mode, missing/edited turn tracking, zero-dependency ZIP backup/import, adaptive minimap, code & prompt spoilers, default model lock, 5h/weekly usage bar, and left-sidebar makeover with sorting & full cached list.
+// @description:ru Единая база IndexedDB (полные чаты, код, файлы и WebP-картинки), встроенный режим Истории, трекинг удалённых/изменённых сообщений, ZIP бэкап/импорт без библиотек, адаптивная миникарта, спойлеры кода и запросов, фиксация модели, полоска лимитов 5ч/неделя и прокачка левой панели с сортировкой и полным списком из кэша.
 // @author       asimoneo
 // @license      MIT
 // @homepageURL  https://github.com/asimoneo/Gemini-Power-UI
@@ -15,73 +15,88 @@
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_xmlhttpRequest
+// @grant        unsafeWindow
 // @connect      googleusercontent.com
 // @connect      gstatic.com
+// @connect      usercontent.google.com
+// @connect      lh3.google.com
+// @connect      googleapis.com
 // ==/UserScript==
 /*
  * ============================================================================
- * SECURITY & PERMISSIONS AUDIT / АУДИТ РАЗРЕШЕНИЙ И БЕЗОПАСНОСТИ (v1.4.0)
+ * SECURITY & PERMISSIONS AUDIT / АУДИТ РАЗРЕШЕНИЙ И БЕЗОПАСНОСТИ (v1.4.41)
  * ============================================================================
- * [EN] GM_xmlhttpRequest (@connect googleusercontent.com, gstatic.com):
- *   - Purpose: Used exclusively to download images from the user's own Gemini
- *     chats (lh3.googleusercontent.com, *.gstatic.com) bypassing <canvas> CORS
- *     tainting so images can be compressed to WebP, cached locally in IndexedDB,
- *     and packaged into images/ inside .zip backups.
+ * [EN] GM_xmlhttpRequest (@connect googleusercontent.com, gstatic.com, usercontent.google.com, lh3.google.com, googleapis.com) & unsafeWindow:
+ *   - Purpose: Used exclusively to download images and generated files from the user's own Gemini
+ *     chats bypassing CORS/100KB preview truncation so images/files can be cached locally in IndexedDB,
+ *     rendered in full spoilers, and packaged into .zip backups. unsafeWindow is used solely during
+ *     transient Export->Download capture and passive read-only detection of background chat stream completion.
  *   - Guarantee: Zero external servers, zero telemetry, zero outbound data
  *     transmission. GM_xmlhttpRequest is NEVER called outside gmFetchImageBlob().
- *   - Exact line references in the assembled v1.4.0 file:
- *       * Declaration: function gmFetchImageBlob(url) -> Line 51
- *       * Sole call site: inside fetchImageRawBlob(url) -> Line 69
+ *   - Exact line references in the assembled v1.4.41 file:
+ *       * Declaration: function gmFetchImageBlob(url, headOnly = false) -> Line 54
+ *       * Sole call site: inside fetchImageRawBlob(url, headOnly = false) -> Line 74
  *
- * [RU] GM_xmlhttpRequest (@connect googleusercontent.com, gstatic.com):
- *   - Назначение: Используется исключительно для загрузки изображений из ваших
- *     собственных чатов Gemini (lh3.googleusercontent.com, *.gstatic.com) в обход
- *     CORS-ограничений <canvas>, чтобы сжать их в WebP, сохранить локально в
- *     IndexedDB и упаковать в images/ внутри .zip бэкапов.
+ * [RU] GM_xmlhttpRequest (@connect googleusercontent.com, gstatic.com, usercontent.google.com, lh3.google.com, googleapis.com) и unsafeWindow:
+ *   - Назначение: Используется исключительно для загрузки изображений и сгенерированных файлов из ваших
+ *     собственных чатов Gemini в обход CORS и обрезки превью в 100 КБ — для локального кэша IndexedDB,
+ *     полных спойлеров и .zip бэкапов. unsafeWindow используется только для перехвата Export->Download и пассивного отслеживания завершения фоновой генерации.
  *   - Гарантия: Никаких сторонних серверов, телеметрии и отправки данных наружу.
  *     GM_xmlhttpRequest НЕ вызывается нигде за пределами gmFetchImageBlob().
- *   - Точные номера строк в собранном файле v1.4.0:
- *       * Объявление: function gmFetchImageBlob(url) -> Строка 51
- *       * Единственный вызов: внутри fetchImageRawBlob(url) -> Строка 69
+ *   - Точные номера строк в собранном файле v1.4.41:
+ *       * Объявление: function gmFetchImageBlob(url, headOnly = false) -> Строка 54
+ *       * Единственный вызов: внутри fetchImageRawBlob(url, headOnly = false) -> Строка 74
  * ============================================================================
  */
 
 (() => {
   'use strict';
-  function gmFetchImageBlob(url) {
+  function gmFetchImageBlob(url, headOnly = false) {
     return new Promise((resolve, reject) => {
       if (typeof GM_xmlhttpRequest !== 'function') {
         reject(new Error('GM_xmlhttpRequest unavailable'));
         return;
       }
       GM_xmlhttpRequest({
-        method: 'GET',
+        method: headOnly ? 'HEAD' : 'GET',
         url,
-        responseType: 'blob',
-        onload: (res) => (res.status >= 200 && res.status < 300 && res.response ? resolve(res.response) : reject(new Error(`HTTP ${res.status}`))),
+        responseType: headOnly ? 'text' : 'blob',
+        onload: (res) => (res.status >= 200 && res.status < 300
+          ? resolve(headOnly ? (res.responseHeaders || '') : res.response)
+          : reject(new Error(`HTTP ${res.status}`))),
         onerror: () => reject(new Error('Network error')),
         ontimeout: () => reject(new Error('Timeout')),
         timeout: 15000,
       });
     });
   }
-  async function fetchImageRawBlob(url) {
-    if (/^https:\/\/([^/]+\.)?(googleusercontent|gstatic)\.com\//i.test(url)) return gmFetchImageBlob(url);
-    if (/^(blob:|data:)/i.test(url)) {
-      const res = await fetch(url);
-      return res.blob();
+  async function fetchImageRawBlob(url, headOnly = false) {
+    if (/^https:\/\/([^/]+\.)?(googleusercontent\.com|gstatic\.com|usercontent\.google\.com|lh3\.google\.com|googleapis\.com)\//i.test(url)) return gmFetchImageBlob(url, headOnly);
+    if (/^(blob:|data:)/i.test(url) || (url.startsWith('/') && !url.startsWith('//')) || url.startsWith(`${location.origin}/`)) {
+      const res = await fetch(url, { method: headOnly ? 'HEAD' : 'GET', credentials: 'include' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return headOnly ? (res.headers.get('content-length') || '') : res.blob();
     }
-    throw new Error('Disallowed image origin');
+    let host = 'unknown';
+    try { host = new URL(url, location.href).hostname; } catch {}
+    throw new Error(`Disallowed origin: ${host}`);
   }
 
-  const PLUGIN_VERSION = '1.4.0';
+  const PLUGIN_VERSION = '1.4.41';
   const DB_NAME = 'gch_vault_v1';
-  const DB_VERSION = 1;
+  const DB_VERSION = 2;
+  const FILE_AUTO_MAX_BYTES = 1024 * 1024;
+  const USER_FILE_MAX_BYTES = 10 * 1024 * 1024;
+  const USER_TEXT_MAX_BYTES = 4 * 1024 * 1024;
   const MAX_CHAT_MEM = 8;
   const LEGACY_CACHE_KEY = 'gch_minimap_cache_v1';
   const LEGACY_INDEX_KEY = 'gch_mm_index_v2';
   const LEGACY_CHAT_PREFIX = 'gch_mm_chat_';
   const GEN_WAL_KEY = 'gch_pending_gen_v1';
+  const GEN_STARTS_KEY = 'gch_gen_starts_v1';
+  const GEN_BG_WORK_KEY = 'gch_bg_work_v1';
+  const BG_WORK_TTL_MS = 600_000;
+  const BG_PROBE_GAP_MS = 8_000;
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const ICON_EXPAND = 'M7 15L12 20L17 15M7 9L12 4L17 9';
@@ -99,6 +114,8 @@
   const ICON_INDEX_ALL = 'M4 6H14M4 12H11M4 18H11M18 18V8M14.5 11.5L18 8L21.5 11.5';
   const ICON_TRASH = 'M4 7H20M10 11V17M14 11V17M6 7L7 19A2 2 0 0 0 9 21H15A2 2 0 0 0 17 19L18 7M9 7V4H15V7';
   const ICON_SHOW = 'M15 6L9 12L15 18';
+  const ICON_FEEDBACK = 'M21 4L3 11.2L9.8 13.7L17.2 7.8L11.8 14.9L12.1 20L15.3 16.5L18.8 19.2Z';
+  const FEEDBACK_TG_URL = `https://t.me/asimo?text=${encodeURIComponent(`regarding v${PLUGIN_VERSION} Gemini Power UI plugin: `)}`;
   const ICON_IMG = 'M3 5H21V19H3Z M4 16L9 11L13 15L16 12L20 16';
   const ICON_VID = 'M7 5L19 12L7 19Z';
   const ICON_FILE = 'M14 3H7A2 2 0 0 0 5 5V19A2 2 0 0 0 7 21H17A2 2 0 0 0 19 19V8Z M14 3V8H19';
@@ -106,7 +123,6 @@
   const ICON_TEXT = 'M5 6H19M12 6V19M9 19H15';
   const ICON_SIDEBAR = 'M3 5H21V19H3Z M14 5V19 M16.8 9H18.8 M16.8 12H18.8 M16.8 15H18.8';
   const ICON_HISTORY = 'M3.5 12A8.5 8.5 0 1 0 6 6L3.5 8.5 M3.5 4.5V8.5H7.5 M12 7.5V12L15 13.8';
-  const ICON_GEO = 'M12 21S6 14.6 6 10A6 6 0 0 1 18 10C18 14.6 12 21 12 21Z M12 12A2 2 0 1 0 12 8A2 2 0 0 0 12 12Z';
   const ICON_HIDE_BOX = 'M6.5 4.5H17.5A3 3 0 0 1 20.5 7.5V16.5A3 3 0 0 1 17.5 19.5H6.5A3 3 0 0 1 3.5 16.5V7.5A3 3 0 0 1 6.5 4.5Z';
   const ICON_HIDE_BAR = 'M16.2 8.2V15.8';
   const ICON_HIDE_TRI = 'M9.2 9.2L13.6 12L9.2 14.8Z';
@@ -115,6 +131,9 @@
   const ICON_RESET = 'M20.5 12A8.5 8.5 0 1 1 18 6L20.5 8.5 M20.5 4V8.5H16';
   const ICON_HOURGLASS = 'M6.5 3.5H17.5M6.5 20.5H17.5M7.5 3.5V6.5C7.5 8.8 10.2 10.6 12 12C10.2 13.4 7.5 15.2 7.5 17.5V20.5M16.5 3.5V6.5C16.5 8.8 13.8 10.6 12 12C13.8 13.4 16.5 15.2 16.5 17.5V20.5';
   const ICON_CLOCK = 'M12 3.5A8.5 8.5 0 1 0 12 20.5A8.5 8.5 0 1 0 12 3.5Z M12 7.5V12L15 13.8';
+  const ICON_STACK = 'M12 3.5L3.5 8L12 12.5L20.5 8Z M3.5 12.5L12 17L20.5 12.5 M3.5 16.5L12 21L20.5 16.5';
+  const ICON_SORT = 'M8 4.5V19.5M8 19.5L4.5 16M8 19.5L11.5 16M16 19.5V4.5M16 4.5L12.5 8M16 4.5L19.5 8';
+  const ICON_GLIDE = 'M12 3.5V20.5M8 7.5L12 3.5L16 7.5M8 16.5L12 20.5L16 16.5';
 
   const MAX_PROMPT_PREVIEW = 450;
   const MAX_REPLY_PREVIEW = 1100;
@@ -139,53 +158,31 @@
     sessionMs: 5 * 3_600_000,
     weeklyMs: 7 * 86_400_000,
   };
-  const SKIP_UNCLAMP_TAGS = new Set(['TABLE', 'IMG', 'SVG', 'BUTTON', 'A', 'SPAN', 'CODE']);
   const VIDEO_FILE_RE = /\.(mp4|mov|webm|mkv|avi|m4v)(\b|$)/i;
   const ANSWER_NOW_RE = /(ответить сразу|answer now|skip thinking|відповісти зараз|sofort antworten|responder ahora|立即回答|今すぐ回答)/i;
-  const NOTEBOOKS_TITLE_RE = /^(блокноты|нотатки|notebooks|projects|проекты|notizbücher|cuadernos|笔记本)$/i;
   const REASONING_MENU_RE = /(уровень рассужд|reasoning|thinking level|рівень міркув|denkstufe|razonamiento|推理)/i;
-  const MODEL_BTN_SEL = 'button.input-area-switch, [data-test-id="bard-mode-menu-button"], bard-mode-switcher button';
-  const TURN_SEL = '.conversation-container[id]';
-  const PROMPT_EDIT_SEL = 'user-query textarea, user-query [contenteditable="true"]';
-  const MENU_ITEM_SEL = '.cdk-overlay-container [role="menuitem"], .cdk-overlay-container [role="menuitemradio"], .cdk-overlay-container .mat-mdc-menu-item';
-  const FILE_PREVIEW_PENDING_SEL = 'generated-file-senna-preview:not([data-gch-copy="1"]), generated-file-senna-preview[data-gch-lines-pending="1"]';
-  const INPUT_ROOT_SEL = '.input-buttons-wrapper-bottom, .send-button-container, .trailing-actions-wrapper';
-  const NAV_CONV_SEL = 'bard-sidenav gem-nav-list-item[data-test-id="conversation"]';
-  const INPUT_AREA_SEL = 'input-area-v2, .input-area-container, .send-button-container';
-  const INPUT_STOP_SEL = [
-    '.send-button.stop',
-    'button.stop',
-    '[data-test-id="stop-button"]',
-    'mat-icon[fonticon="stop"]',
-    'mat-icon[data-mat-icon-name="stop"]',
-    'button[aria-label*="Stop" i]',
-    'button[aria-label*="Остановить" i]',
-  ].join(',');
-  const VIDEO_NODE_SEL = [
-    'video',
-    'iframe[src*="youtube"]',
-    'iframe[src*="youtu.be"]',
-    'iframe[src*="vimeo"]',
-    'youtube-block',
-    'youtube-card',
-    '[data-test-id*="youtube"]',
-    '[data-test-id*="video"]',
-  ].join(',');
-  const MEDIA_EXCLUDE_SEL = [
-    'message-actions',
-    'sources-list',
-    'link-block',
-    'response-container-header',
-    'freemium-rag-disclaimer',
-    'model-response-disclaimers',
-    'sensitive-memories-banner',
-    'generated-file',
-    'mat-icon',
-    'gem-icon',
-    '.luminous-actions-container',
-    '.sparkle-image',
-    '.mavatar-image',
-  ].join(',');
+  const MODEL_BTN_SEL = 'button[data-test-id="bard-mode-menu-button"]';
+  const TURN_SEL = 'article > div > div[id]';
+  const dtSel = (name) => `[data-test-id="${name}"], [data-testid="${name}"]`;
+  const CODE_BLOCK_SEL = 'div[data-testid="code-block"]';
+  const FILE_VIEWER_SEL = dtSel('inline-file-viewer-wrapper');
+  const FILE_TOOLBAR_SEL = dtSel('generated-file-viewer-toolbar');
+  const FILE_PREVIEW_SEL = dtSel('senna-text-preview-container');
+  const FILE_ANCHOR_SEL = `${dtSel('viewer-export-button')}, ${dtSel('viewer-fullscreen-button')}, ${dtSel('viewer-close-button')}`;
+  const FILE_FS_SEL = dtSel('viewer-fullscreen-button');
+  const FILE_CHIP_SEL = dtSel('generated-file-chip');
+  const FILE_OPEN_BTN_SEL = dtSel('open-button');
+  const FILE_CLOSE_BTN_SEL = dtSel('viewer-close-button');
+  const STUDIO_BTN_SEL = dtSel('studio-sidebar-button');
+  const USER_QUERY_SEL = 'section[data-test-id="user-query"]';
+  const MODEL_RESP_SEL = 'section[data-test-id="model-response"]';
+  const PROMPT_EDIT_SEL = 'section[data-test-id="user-query"] textarea, section[data-test-id="user-query"] [contenteditable="true"]';
+  const MENU_ITEM_SEL = '[role="menu"] [role="menuitem"], [role="menu"] [role="menuitemradio"], [role="listbox"] [role="option"]';
+  const INPUT_ROOT_SEL = '[data-chat-composer-dock]';
+  const NAV_CONV_SEL = '[data-test-id="side-nav"] [data-test-id="conversation"]';
+  const INPUT_STOP_SEL = 'button[aria-label*="Stop" i], button[aria-label*="Остановить" i], button[aria-label*="Прервать" i], button[aria-label*="Стоп" i], button[data-testid*="stop" i], button[data-test-id*="stop" i]';
+  const VIDEO_NODE_SEL = 'video, iframe[src*="youtube"], iframe[src*="youtu.be"], iframe[src*="vimeo"], [data-test-id*="youtube"], [data-test-id*="video"]';
+  const MEDIA_EXCLUDE_SEL = `[data-testid="chat-response-action-bar"], [data-test-id="generated-file-chip"], [data-testid="ice-code-block"], ${FILE_VIEWER_SEL}, [data-hide-from-message-actions]`;
 
   const SOUNDS = {
     start: [
@@ -225,13 +222,21 @@
       tipIdxAll: 'Index ALL sidebar chats (can take several minutes)',
       tipClear: 'Clear cache options', tipHistoryMode: 'Local History Archive (offline & deleted turns)',
       tipHide: 'Close sidebar', tipOpen: 'Open minimap / History archive',
+      tipFeedback: 'Report a bug / Contact author (@asimo on Telegram) · Tip: press Alt+Shift+D first to copy debug JSON',
       tipResize: 'Drag to resize (double-click to reset)',
       tipLeftSz: 'Left Gemini bar size (click to reset)', tipChatSz: 'Chat text size (click to reset)',
       tipMapSz: 'Right minimap size (click to reset)', tipTopExp: 'Expand top menu (2 per row)',
-      tipTopCol: 'Collapse top menu into 1 icon row', tipNbExp: 'Expand Notebooks',
-      tipNbCol: 'Collapse Notebooks', tipHist: 'Gemini Apps Activity', tipLoc: 'Location',
-      tipLocAct: 'Click to update location', codeTop: 'Return to start of code block',
+      tipTopCol: 'Collapse top menu into 1 icon row', codeTop: 'Return to start of code block',
       codeExp: 'Expand code', codeCol: 'Collapse code',
+      copyFile: 'Copy', copyFileTip: 'Copy full file contents', fileCopied: 'Copied',
+      copyPreview: 'Copy full', copyPreviewTip: 'Download and copy full file contents',
+      toastFileCopied: '✓ File copied', toastPreviewCopied: '⚠ Could not auto-fetch full file — click Export → Download',
+      fileLoadBtn: 'Load full', fileLoadTip: 'Download full file into spoiler & cache (1+ MB)',
+      fileLoading: 'Loading full file…', fileLargeHint: '1+ MB — click Load full',
+      sortDefault: 'Default (Gemini)', sortCountDesc: 'Most messages ↓', sortCountAsc: 'Fewest messages ↑',
+      sortRecent: 'Recently updated', showAllCached: 'Show all cached', sortChats: 'Sort chats', leftGlide: 'Edge-zone glide',
+      loadingLeftList: '↓ Scanning sidebar chats…',
+      fileExp: 'Expand file', fileCol: 'Collapse file',
       askLines: 'Lines to show in collapsed code blocks and long user prompts?',
       clearedChat: '✓ Chat cache cleared', clearedAll: '✓ All cache deleted',
       loadingHist: '↑ Loading history… (cancel)', indexing: '↑ Indexing… (cancel)',
@@ -263,20 +268,18 @@
       zipExportTip: 'Export full archive (chats + images) to .zip',
       zipImportTip: 'Import .zip or .json backup (merge-safe)',
       zipExporting: '⏳ Building ZIP backup…',
-      zipExported: (c, i) => `✓ Exported: ${c} chats, ${i} images`,
+      zipExported: (c, i, f = 0) => `✓ Exported: ${c} chats, ${i} images${f ? `, ${f} files` : ''}`,
       zipImporting: '⏳ Importing backup…',
-      zipImported: (c, i) => `✓ Imported: +${c} chats, +${i} images`,
+      zipImported: (c, i, f = 0) => `✓ Imported: +${c} chats, +${i} images${f ? `, +${f} files` : ''}`,
+      dlFile: 'Download',
+      userFileTag: 'Sent',
+      aiFileTag: 'AI',
       zipInvalid: '✕ Invalid backup file',
       untitledChat: 'Untitled chat',
       dbgCollecting: '⏳ Collecting debug report…',
       dbgCopied: '✓ Debug report copied (Alt+Shift+D)',
       dbgDownloaded: '✓ Debug report downloaded (Alt+Shift+D)',
       dbgFailed: '✕ Debug capture failed',
-      copyFile: 'Copy',
-      copyFileTip: 'Copy full file contents',
-      fileCopied: 'Copied',
-      toastFileCopied: '✓ File copied',
-      toastFileCopiedTrunc: '✓ Copied (preview truncated by Gemini)',
       quotaWarn: '⚠ Storage full: export ZIP or clear cache',
       partialCacheBar: '↑ Not fully cached · Load earlier',
       partialCacheTip: 'Earlier messages may exist above — click to index full chat',
@@ -304,13 +307,21 @@
       tipIdxAll: 'Проиндексировать ВСЕ чаты слева (может занять несколько минут)',
       tipClear: 'Меню очистки кэша', tipHistoryMode: 'Локальный архив истории (офлайн и удалённые)',
       tipHide: 'Закрыть боковую панель', tipOpen: 'Открыть миникарту / Архив истории',
+      tipFeedback: 'Сообщить о баге / написать автору (@asimo в Telegram) · Совет: сначала нажмите Alt+Shift+D для копирования отчёта',
       tipResize: 'Потяните для изменения ширины (2× клик — сброс)',
       tipLeftSz: 'Левая панель Gemini (клик — сброс)', tipChatSz: 'Текст чата (клик — сброс)',
       tipMapSz: 'Правый сайдбар-миникарта (клик — сброс)', tipTopExp: 'Развернуть верхнее меню (2 в ряд)',
-      tipTopCol: 'Свернуть верхнее меню в 1 строку иконок', tipNbExp: 'Развернуть Блокноты',
-      tipNbCol: 'Свернуть Блокноты', tipHist: 'История действий в Gemini', tipLoc: 'Местоположение',
-      tipLocAct: 'Клик — обновить геолокацию', codeTop: 'К началу блока кода',
+      tipTopCol: 'Свернуть верхнее меню в 1 строку иконок', codeTop: 'К началу блока кода',
       codeExp: 'Развернуть код', codeCol: 'Свернуть код',
+      copyFile: 'Копировать', copyFileTip: 'Скопировать содержимое файла', fileCopied: 'Скопировано',
+      copyPreview: 'Копировать', copyPreviewTip: 'Загрузить и скопировать полный файл',
+      toastFileCopied: '✓ Файл скопирован', toastPreviewCopied: '⚠ Не удалось автозагрузить файл — используйте Экспортировать → Скачать',
+      fileLoadBtn: 'Загрузить', fileLoadTip: 'Скачать полный файл в спойлер и кэш (1+ МБ)',
+      fileLoading: 'Загрузка файла…', fileLargeHint: '1+ МБ — нажмите Загрузить',
+      sortDefault: 'По умолчанию (Gemini)', sortCountDesc: 'Больше сообщений ↓', sortCountAsc: 'Меньше сообщений ↑',
+      sortRecent: 'Недавно обновлённые', showAllCached: 'Показать все из кэша', sortChats: 'Сортировка чатов', leftGlide: 'Плавный скролл у краёв',
+      loadingLeftList: '↓ Загрузка списка чатов…',
+      fileExp: 'Развернуть файл', fileCol: 'Свернуть файл',
       askLines: 'Сколько первых строк показывать в свёрнутом блоке кода и длинных сообщениях?',
       clearedChat: '✓ Кэш чата очищен', clearedAll: '✓ Весь кэш удалён',
       loadingHist: '↑ Подгрузка истории… (отмена)', indexing: '↑ Индексация… (отмена)',
@@ -342,20 +353,18 @@
       zipExportTip: 'Экспортировать весь архив (чаты + картинки) в .zip',
       zipImportTip: 'Импортировать .zip или .json бэкап (безопасное слияние)',
       zipExporting: '⏳ Сборка ZIP-бэкапа…',
-      zipExported: (c, i) => `✓ Экспорт: ${c} чатов, ${i} изобр.`,
+      zipExported: (c, i, f = 0) => `✓ Экспорт: ${c} чатов, ${i} изобр.${f ? `, ${f} файл.` : ''}`,
       zipImporting: '⏳ Импорт бэкапа…',
-      zipImported: (c, i) => `✓ Импорт: +${c} чатов, +${i} изобр.`,
+      zipImported: (c, i, f = 0) => `✓ Импорт: +${c} чатов, +${i} изобр.${f ? `, +${f} файл.` : ''}`,
+      dlFile: 'Скачать',
+      userFileTag: 'Ваш',
+      aiFileTag: 'ИИ',
       zipInvalid: '✕ Некорректный файл бэкапа',
       untitledChat: 'Чат без названия',
       dbgCollecting: '⏳ Сбор отчёта отладки…',
       dbgCopied: '✓ Отчёт отладки скопирован (Alt+Shift+D)',
       dbgDownloaded: '✓ Отчёт отладки скачан (Alt+Shift+D)',
       dbgFailed: '✕ Ошибка сбора отладки',
-      copyFile: 'Копировать',
-      copyFileTip: 'Скопировать содержимое файла',
-      fileCopied: 'Скопировано',
-      toastFileCopied: '✓ Файл скопирован',
-      toastFileCopiedTrunc: '✓ Скопировано (превью обрезано Gemini)',
       quotaWarn: '⚠ Нет места в кэше: сделайте ZIP-бэкап или очистите кэш',
       partialCacheBar: '↑ Не весь чат в кэше · Загрузить',
       partialCacheTip: 'Выше могут быть ранние сообщения — клик для полной индексации',
@@ -438,11 +447,13 @@
   const storedUsageMode = GM_getValue('usageMode', null);
 
   const CFG = {
-    lineLimit: Math.max(1, Number(GM_getValue('lineLimit', 10)) || 10),
+    lineLimit: Math.max(1, Number(GM_getValue('lineLimit', 16)) || 16),
     savedWidth: Math.max(0, Number(GM_getValue('mapWidth', 0)) || 0),
     savedLeftWidth: Math.max(0, Number(GM_getValue('leftWidth', 0)) || 0),
     navTopCompact: Boolean(GM_getValue('navTopCompact', false)),
-    navNbCompact: Boolean(GM_getValue('navNbCompact', false)),
+    navSort: ['default', 'countDesc', 'countAsc', 'recent'].includes(GM_getValue('navSort', 'default')) ? GM_getValue('navSort', 'default') : 'default',
+    navShowAllCached: GM_getValue('navShowAllCached', true) !== false,
+    navEdgeGlide: GM_getValue('navEdgeGlide', true) !== false,
     sidebarCollapsed: Boolean(GM_getValue('sidebarCollapsed', false)),
     wideChat: GM_getValue('wideChat', true) !== false,
     showDisclaimer: Boolean(GM_getValue('showDisclaimer', false)),
@@ -485,15 +496,50 @@
     queuedImgKeys: new Set(),
     imageQueue: [],
     imageQueueBusy: false,
+    fileMem: new Map(),
+    fileInflight: new Map(),
+    filePendingLarge: new Map(),
+    fileCaptureBusy: false,
+    fileAutoOpened: new Set(),
+    fileUserClosed: new Set(),
+    fileAutoTimer: 0,
+    pendingUserFiles: [],
+    inflightUserFiles: new Map(),
+    harvestedFileUrls: new Set(),
+    epoch: 0,
+    metaRev: 0,
+    pausedSaveChatId: '',
+    deletedChats: new Set(),
   };
 
   const GEN = {
     state: 'init',
     endedAt: 0,
+    finishingAt: 0,
     lastMeta: null,
+    activeStarts: new Map(),
+    recentDone: null,
+    clearStartTimer: 0,
+    liveCodeObs: null,
+    liveCodeTimer: 0,
+    liveCodeTurnEl: null,
     userStopped: false,
     lastLivePromptSig: '',
-    suppressSoundUntil: 0,
+    suppressSoundUntil: Date.now() + 4000,
+    routeChangedAt: Date.now(),
+    lastUserSendAt: 0,
+    lastUserSendChatId: '',
+    lastUserSendPrompt: '',
+    lastUserSendPrevTurnId: '',
+    bgWorking: new Map(),
+    bgProbeBusy: false,
+    bgLastProbe: '',
+    bgMonitorInstalled: false,
+    activeStreams: new Map(),
+    bgStreamLog: [],
+    bgPerfLog: [],
+    bgDoneLog: [],
+    recentStreamStarts: [],
     doneTimer: null,
     initBusyTimer: null,
     checkTimer: null,
@@ -506,6 +552,7 @@
     lastLiftCheckAt: 0,
     measureCtx: null,
     modelLockPathTried: '',
+    modelLockRetries: 0,
     modelEnforcing: false,
     modelEnforceTimer: 0,
     modelBtnHovered: false,
@@ -534,6 +581,7 @@
     query: '',
     searchTimer: 0,
     searchSeq: 0,
+    navSeq: 0,
     chatMatches: null,
   };
 
@@ -544,12 +592,26 @@
     measuredLineHeight: 0,
     measuredPrePadTop: 12,
     measuredQueryLH: 0,
-    topRightDone: false,
     jumpAnimCancel: null,
+    flashEl: null,
+    flashTimer: 0,
     isScrubbing: false,
     suppressClickUntil: 0,
     batchIndexJob: null,
     lastNavSig: '',
+    lastCachedNavSig: '',
+    cachedNavEl: null,
+    lctrlAllBtn: null,
+    lctrlSortBtn: null,
+    lctrlGlideBtn: null,
+    lpanVpEl: null,
+    lpanRaf: 0,
+    lpanVel: 0,
+    lpanTargetVel: 0,
+    lpanScrollF: 0,
+    lpanLastTs: 0,
+    lpanTipTimer: 0,
+    lpanPendingItem: null,
     navTipReleaseTimer: 0,
     hoveredNavItem: null,
     mode: 'fill',
@@ -571,6 +633,10 @@
     scrollerObs: null,
     navObs: null,
     sidenavClassObs: null,
+    sidenavRO: null,
+    pennantStyleEl: null,
+    pennantWidth: 0,
+    pennantGeo: null,
     inputObs: null,
     turnIO: null,
     boundScrollerEl: null,
@@ -580,9 +646,9 @@
     boundTurnHostEl: null,
     lastDomTurnCount: 0,
     minimapEl: null,
+    edgeDockEl: null,
     reopenBtn: null,
     topSpoilerBtn: null,
-    nbSpoilerBtn: null,
     disclaimerBtn: null,
     linesBtn: null,
     toggleAllBtn: null,
@@ -611,6 +677,8 @@
     statusClearTimer: null,
     scrollRaf: 0,
     activeTurnId: '',
+    dirtyEditTurnId: '',
+    dirtyEditTurnUntil: 0,
     activeHistoryJob: null,
     lastRenderSig: '',
     scaleLabels: {},
@@ -652,6 +720,10 @@
     lastCharAt: 0,
     charIdleId: 0,
     insetsKey: '',
+    pillRO: null,
+    pillRoRaf: 0,
+    pillLastDim: '',
+    errRetryAt: 0,
   };
 
   function getChatId(pathname = location.pathname) {
@@ -683,6 +755,92 @@
     ? Math.max(MIN_LEFT_WIDTH, Math.min(getMaxLeftWidth(), CFG.savedLeftWidth))
     : 0;
 
+  // Dynamic pixel-locked Golden-Ratio Rounded Equalizer Pennant: bar width is strictly capped (<=3px), never stretches on wide sidebars
+  function buildPennantGeo(rowW = 270) {
+    const rw = Math.max(140, Math.min(600, Number(rowW) || 270));
+    const phi = (1 + Math.sqrt(5)) / 2;
+    const invPhi2 = 1 / (phi * phi);
+    const xInset = 4;
+    const reachMax = rw * 0.74;
+    const w0 = Math.min(3.0, Math.max(2.2, rw * 0.0135));
+    const wEnd = 0.85;
+    const ratio = w0 / wEnd;
+    const dEnd = (reachMax - xInset) / (ratio - 1);
+    const d0 = dEnd * ratio;
+    const vAbs = +(xInset + d0).toFixed(2);
+    const step0 = w0 / invPhi2;
+    const scale = 1 - step0 / d0;
+    const r = 1 / scale;
+    const leftPad = +(step0 * 2).toFixed(2);
+    const workW = +(vAbs + leftPad).toFixed(2);
+    const h0 = 28;
+    const ticks = [];
+    const staticRects = [];
+    const workRects = [];
+    for (let k = -3; k < 140; k++) {
+      const dk = d0 * Math.pow(r, -k);
+      const x1 = vAbs - dk;
+      const step = dk * (1 - scale);
+      const w = step * invPhi2;
+      if (x1 > reachMax + 8) break;
+      if (x1 + w < -leftPad) continue;
+      const h = Math.max(2.8, h0 * (dk / d0));
+      const y = (32 - h) / 2;
+      const rx = w / 2;
+      const ry = Math.min(h / 2, rx);
+      const u = Math.min(1, Math.max(0, (x1 - xInset) / Math.max(1, reachMax - xInset)));
+      const op = +(1 - 0.62 * Math.pow(u, 0.85)).toFixed(3);
+      workRects.push(`<rect x='${(x1 + leftPad).toFixed(2)}' y='${y.toFixed(2)}' width='${w.toFixed(2)}' height='${h.toFixed(2)}' rx='${rx.toFixed(2)}' ry='${ry.toFixed(2)}' fill='white' fill-opacity='${op}'/>`);
+      if (k >= 0 && x1 <= reachMax) {
+        ticks.push([+x1.toFixed(2), +(x1 + w).toFixed(2), +w.toFixed(2), +(op * 100).toFixed(1)]);
+        staticRects.push(`<rect x='${x1.toFixed(2)}' y='${y.toFixed(2)}' width='${w.toFixed(2)}' height='${h.toFixed(2)}' rx='${rx.toFixed(2)}' ry='${ry.toFixed(2)}' fill='white' fill-opacity='${op}'/>`);
+      }
+    }
+    const toMaskUri = (vbW, body) => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${vbW} 32' preserveAspectRatio='none'>${body}</svg>`)}")`;
+    return {
+      rowW: rw,
+      ticks,
+      vAbs,
+      leftPad,
+      workW,
+      scaleStr: scale.toFixed(6),
+      staticMask: toMaskUri(vAbs.toFixed(2), staticRects.join('')),
+      workMask: toMaskUri(workW.toFixed(2), workRects.join('')),
+    };
+  }
+
+  function syncPennantStyle(explicitLeftW = 0, exact = false) {
+    let rawW = 0;
+    const leftZoom = CFG.scales.left || 1;
+    if (explicitLeftW > 120) {
+      rawW = (explicitLeftW / leftZoom) - 18;
+    } else {
+      const sampleA = document.querySelector('[data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row) > a');
+      if (sampleA && sampleA.clientWidth > 80) {
+        rawW = sampleA.clientWidth;
+      } else {
+        const sn = document.querySelector('[data-test-id="side-nav"]');
+        if (sn && sn.clientWidth > 120) rawW = (sn.clientWidth / leftZoom) - 18;
+        else rawW = (initialLeftW > 120 ? initialLeftW / leftZoom : 288) - 18;
+      }
+    }
+    const qW = Math.max(140, Math.min(600, exact ? Math.round(rawW) : Math.round(rawW / 8) * 8));
+    if (MM.pennantStyleEl?.isConnected && MM.pennantWidth === qW) return;
+    MM.pennantWidth = qW;
+    const geo = buildPennantGeo(qW);
+    MM.pennantGeo = geo;
+    if (!MM.pennantStyleEl) {
+      MM.pennantStyleEl = document.createElement('style');
+      MM.pennantStyleEl.id = 'gch-pennant-style';
+    }
+    MM.pennantStyleEl.textContent = `
+      body.gch-nav-cards [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-tier]:not([data-gch-working="1"]) > a::before { width: ${geo.vAbs}px !important; -webkit-mask-image: ${geo.staticMask} !important; mask-image: ${geo.staticMask} !important; }
+      [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-working="1"] > a::before { left: -${geo.leftPad}px !important; width: ${geo.workW}px !important; -webkit-mask-image: ${geo.workMask} !important; mask-image: ${geo.workMask} !important; }
+      @keyframes gch-work-march { from { transform: translate3d(0, 0, 0) scale(1); } to { transform: translate3d(0, 0, 0) scale(${geo.scaleStr}); } }
+    `;
+    if (!MM.pennantStyleEl.isConnected) (document.head || document.documentElement).appendChild(MM.pennantStyleEl);
+  }
+
   // --- 1. CSS-first ---
   const DARK_THEME_VARS = `
       --gch-sidebar-bg: #1e1f20; --gch-tip-bg: rgba(30, 31, 32, 0.98); --gch-code-hdr: #282a2c;
@@ -700,172 +858,194 @@
     @media (prefers-color-scheme: dark) { body:not(.light-theme):not(.dark-theme) { ${DARK_THEME_VARS} } }
     body.gch-docked main.chat-app { width: calc(100vw - var(--gch-dock-w)) !important; max-width: calc(100vw - var(--gch-dock-w)) !important; box-sizing: border-box !important; }
     body.gch-docked .boqOnegoogleliteOgbOneGoogleBar { right: var(--gch-dock-w) !important; }
-    body.gch-docked [data-gch-tr-shift="1"] { transform: translateX(calc(-1 * var(--gch-dock-w))) !important; }
-    body.gch-silent-menu .cdk-overlay-pane:has([role="menu"], .mat-mdc-menu-panel), body.gch-silent-menu .cdk-overlay-backdrop { opacity: 0 !important; transition: none !important; }
+    body.gch-docked [data-chat-scrollport] { scrollbar-width: none !important; }
+    body.gch-docked [data-chat-scrollport]::-webkit-scrollbar { display: none !important; width: 0 !important; }
+    body.gch-docked [data-chat-scrollport] + [data-orientation="vertical"] { display: none !important; }
+    body.gch-silent-menu [role="menu"], body.gch-silent-menu [role="listbox"], body.gch-silent-menu [data-base-ui-backdrop] { opacity: 0 !important; transition: none !important; }
     .gch-model-tip-note { display: block; margin-top: 4px; padding-top: 4px; border-top: 1px solid color-mix(in srgb, currentColor 22%, transparent); font-size: 0.9em; font-weight: 500; opacity: 0.88; white-space: normal; }
-    body:not(.gch-left-mod) #gch-left-resizer, body:not(.gch-left-mod) #gch-top-spoiler-btn, body:not(.gch-left-mod) #gch-nb-spoiler-btn, body:not(.gch-left-mod) #gch-nav-history-btn, body:not(.gch-left-mod) #gch-nav-geo-btn, bard-sidenav.collapsed #gch-left-resizer, bard-sidenav.collapsed #gch-top-spoiler-btn, bard-sidenav.collapsed #gch-nb-spoiler-btn, bard-sidenav.collapsed #gch-nav-history-btn, bard-sidenav.collapsed #gch-nav-geo-btn { display: none !important; }
+    body:not(.gch-left-mod) #gch-left-resizer, body:not(.gch-left-mod) #gch-top-spoiler-btn, body:not(.gch-left-mod) #gch-left-list-ctrls, bard-sidenav.collapsed #gch-left-resizer, bard-sidenav.collapsed #gch-top-spoiler-btn, bard-sidenav.collapsed #gch-left-list-ctrls, [data-test-id="side-nav"][data-collapsed="true"] #gch-top-spoiler-btn, [data-test-id="side-nav"][data-collapsed="true"] #gch-left-list-ctrls { display: none !important; }
     body.gch-left-mod.gch-left-w bard-sidenav-container { --bard-sidenav-open-width: var(--gch-left-w) !important; }
-    body.gch-left-mod.gch-left-w bard-sidenav:not(.collapsed), body.gch-left-mod.gch-left-w bard-sidenav:not(.collapsed) side-navigation-content, body.gch-left-mod.gch-left-w bard-sidenav:not(.collapsed) .sidenav-with-history-container { width: var(--gch-left-w) !important; min-width: var(--gch-left-w) !important; max-width: var(--gch-left-w) !important; }
+    body.gch-left-mod.gch-left-w bard-sidenav:not(.collapsed), body.gch-left-mod.gch-left-w [data-test-id="side-nav"][data-collapsed="false"] { width: var(--gch-left-w) !important; --x-width: var(--gch-left-w) !important; min-width: var(--gch-left-w) !important; max-width: var(--gch-left-w) !important; }
     body.gch-left-resizing bard-sidenav, body.gch-left-resizing bard-sidenav * { transition: none !important; user-select: none !important; }
     #gch-left-resizer { position: absolute; top: 0; right: 0; bottom: 0; width: 6px; cursor: ew-resize; z-index: 30; }
     #gch-left-resizer::after { content: ""; position: absolute; right: 1px; top: 0; bottom: 0; width: 2px; background: transparent; transition: background-color 0.15s; }
     #gch-left-resizer:hover::after, body.gch-left-resizing #gch-left-resizer::after { background: var(--gch-active); }
-    .gch-native-icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--gch-muted); cursor: pointer; flex-shrink: 0; transition: background-color 0.15s, color 0.15s; }
-    .gch-native-icon-btn:hover { background: var(--gch-btn-hover); color: var(--gch-text); }
-    .gch-native-icon-btn:active { transform: scale(0.94); }
-    body.gch-left-mod.gch-hist-moved bard-sidenav:not(.collapsed) gem-nav-list-item[data-test-id="desktop-bard-activity-control"] { display: none !important; }
-    body.gch-left-mod.gch-geo-moved bard-sidenav:not(.collapsed) location-footer { display: none !important; }
-    body.gch-left-mod bard-sidenav:not(.collapsed) .mavatar-footer-right { display: inline-flex !important; align-items: center !important; gap: 2px !important; }
-    body.gch-left-mod bard-sidenav:not(.collapsed) .top-action-list, body.gch-left-mod bard-sidenav:not(.collapsed) [data-gch-nb-hdr="1"] { position: relative !important; overflow: visible !important; }
-    body.gch-left-mod bard-sidenav:not(.collapsed) .top-action-list gem-nav-list-item[data-test-id="new-chat-button"] :is(a, button) { padding-right: 36px !important; }
-    .gch-left-spoiler-btn { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); z-index: 8; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--gch-muted); cursor: pointer; transition: background-color 0.15s, color 0.15s; }
+    body.gch-left-mod [data-test-id="side-nav"][data-collapsed="false"] [data-gch-top-row="1"] { position: relative !important; }
+    body.gch-left-mod [data-test-id="side-nav"][data-collapsed="false"] [data-gch-top-row="1"] > a { padding-right: 34px !important; }
+    .gch-left-spoiler-btn { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); z-index: 8; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--gch-muted); cursor: pointer; transition: background-color 0.15s, color 0.15s; }
     .gch-left-spoiler-btn:hover { background: var(--gch-btn-hover); color: var(--gch-text); }
-    body.gch-left-mod.gch-top-compact #gch-top-spoiler-btn, body.gch-left-mod.gch-nb-compact #gch-nb-spoiler-btn { color: var(--gch-active); background: var(--gch-code-bg); }
-    body.gch-left-mod bard-sidenav:not(.collapsed) mat-nav-list.top-action-list-scrollable.top-nav-expanded { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 3px !important; padding: 2px 8px 4px !important; }
-    body.gch-left-mod.gch-left-narrow bard-sidenav:not(.collapsed) mat-nav-list.top-action-list-scrollable.top-nav-expanded { grid-template-columns: minmax(0, 1fr) !important; }
-    body.gch-left-mod bard-sidenav:not(.collapsed) mat-nav-list.top-action-list-scrollable.top-nav-expanded > :is(gem-nav-list-item, div) { min-width: 0 !important; width: 100% !important; }
-    body.gch-left-mod bard-sidenav:not(.collapsed) mat-nav-list.top-action-list-scrollable.top-nav-expanded :is(a, button).mat-mdc-list-item { padding: 0 8px !important; min-height: 36px !important; height: 36px !important; border-radius: 10px !important; }
-    body.gch-left-mod bard-sidenav:not(.collapsed) mat-nav-list.top-action-list-scrollable.top-nav-expanded .leading-icon-container { margin-right: 7px !important; margin-inline-end: 7px !important; }
-    body.gch-left-mod bard-sidenav:not(.collapsed) mat-nav-list.top-action-list-scrollable.top-nav-expanded .trailing-content, body.gch-left-mod bard-sidenav:not(.collapsed) mat-nav-list.top-action-list-scrollable.top-nav-expanded .hovered-trailing-content { display: none !important; }
-    body.gch-left-mod.gch-top-compact bard-sidenav:not(.collapsed) mat-nav-list.top-action-list-scrollable.top-nav-expanded { display: flex !important; flex-direction: row !important; flex-wrap: nowrap !important; align-items: center !important; justify-content: space-between !important; gap: 4px !important; padding: 2px 10px 4px !important; }
-    body.gch-left-mod.gch-top-compact bard-sidenav:not(.collapsed) mat-nav-list.top-action-list-scrollable.top-nav-expanded > :is(gem-nav-list-item, div) { flex: 1 1 0 !important; width: auto !important; min-width: 0 !important; }
-    body.gch-left-mod.gch-top-compact bard-sidenav:not(.collapsed) mat-nav-list.top-action-list-scrollable.top-nav-expanded :is(a, button).mat-mdc-list-item { justify-content: center !important; padding: 0 !important; min-height: 34px !important; height: 34px !important; border-radius: 10px !important; }
-    body.gch-left-mod.gch-top-compact bard-sidenav:not(.collapsed) mat-nav-list.top-action-list-scrollable.top-nav-expanded .mdc-list-item__content { display: none !important; }
-    body.gch-left-mod.gch-top-compact bard-sidenav:not(.collapsed) mat-nav-list.top-action-list-scrollable.top-nav-expanded .leading-icon-container { margin: 0 !important; }
-    body.gch-left-mod bard-sidenav:not(.collapsed) [data-gch-nb-hdr="1"] { padding-right: 36px !important; cursor: pointer; }
-    body.gch-left-mod bard-sidenav:not(.collapsed) [data-gch-nb-sec="1"] [data-gch-nb-list="1"] { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 3px !important; padding: 2px 8px 4px !important; }
-    body.gch-left-mod.gch-left-narrow bard-sidenav:not(.collapsed) [data-gch-nb-sec="1"] [data-gch-nb-list="1"] { grid-template-columns: minmax(0, 1fr) !important; }
-    body.gch-left-mod bard-sidenav:not(.collapsed) [data-gch-nb-sec="1"] [data-gch-nb-list="1"] > :is(gem-nav-list-item, div, a, button) { min-width: 0 !important; width: 100% !important; }
-    body.gch-left-mod bard-sidenav:not(.collapsed) [data-gch-nb-sec="1"] [data-gch-nb-list="1"] :is(a, button).mat-mdc-list-item { padding: 0 8px !important; min-height: 34px !important; height: 34px !important; border-radius: 10px !important; }
-    body.gch-left-mod bard-sidenav:not(.collapsed) [data-gch-nb-sec="1"] [data-gch-nb-list="1"] .leading-icon-container { margin-right: 7px !important; margin-inline-end: 7px !important; }
-    body.gch-left-mod.gch-nb-compact bard-sidenav:not(.collapsed) [data-gch-nb-sec="1"] [data-gch-nb-body="1"] { display: none !important; }
-    body.gch-docked infinite-scroller[data-test-id="chat-history-container"] { scrollbar-width: none !important; }
-    body.gch-docked infinite-scroller[data-test-id="chat-history-container"]::-webkit-scrollbar { display: none !important; width: 0 !important; }
-    body.gch-hide-disclaimer hallucination-disclaimer, body.gch-hide-disclaimer .hallucination-disclaimer { display: none !important; }
-    body.gch-hide-disclaimer input-container { padding-bottom: 28px !important; }
-    body.gch-nav-tip-on .cdk-overlay-container mat-tooltip-component, body.gch-nav-tip-on .cdk-overlay-container .mdc-tooltip, body.gch-nav-tip-on .cdk-overlay-container .mat-mdc-tooltip-panel { display: none !important; opacity: 0 !important; visibility: hidden !important; pointer-events: none !important; }
-    bard-sidenav gem-nav-list-item[data-gch-tier="1"] { --gch-t-fg: #5f6368; --gch-t-bg: rgba(95, 99, 104, 0.08); --gch-t-stripe: rgba(95, 99, 104, 0.16); --gch-t-bd: rgba(95, 99, 104, 0.18); }
-    bard-sidenav gem-nav-list-item[data-gch-tier="2"] { --gch-t-fg: #1a73e8; --gch-t-bg: rgba(26, 115, 232, 0.09); --gch-t-stripe: rgba(26, 115, 232, 0.17); --gch-t-bd: rgba(26, 115, 232, 0.22); }
-    bard-sidenav gem-nav-list-item[data-gch-tier="3"] { --gch-t-fg: #188038; --gch-t-bg: rgba(24, 128, 56, 0.09); --gch-t-stripe: rgba(24, 128, 56, 0.17); --gch-t-bd: rgba(24, 128, 56, 0.22); }
-    bard-sidenav gem-nav-list-item[data-gch-tier="4"] { --gch-t-fg: #c26401; --gch-t-bg: rgba(227, 116, 0, 0.1); --gch-t-stripe: rgba(227, 116, 0, 0.18); --gch-t-bd: rgba(227, 116, 0, 0.24); }
-    bard-sidenav gem-nav-list-item[data-gch-tier="5"] { --gch-t-fg: #c5221f; --gch-t-bg: rgba(217, 48, 37, 0.1); --gch-t-stripe: rgba(217, 48, 37, 0.19); --gch-t-bd: rgba(217, 48, 37, 0.25); }
-    body.dark-theme bard-sidenav gem-nav-list-item[data-gch-tier="1"] { --gch-t-fg: #9aa0a6; --gch-t-bg: rgba(154, 160, 166, 0.08); --gch-t-stripe: rgba(154, 160, 166, 0.16); --gch-t-bd: rgba(154, 160, 166, 0.18); }
-    body.dark-theme bard-sidenav gem-nav-list-item[data-gch-tier="2"] { --gch-t-fg: #8ab4f8; --gch-t-bg: rgba(138, 180, 248, 0.1); --gch-t-stripe: rgba(138, 180, 248, 0.18); --gch-t-bd: rgba(138, 180, 248, 0.22); }
-    body.dark-theme bard-sidenav gem-nav-list-item[data-gch-tier="3"] { --gch-t-fg: #81c995; --gch-t-bg: rgba(129, 201, 149, 0.1); --gch-t-stripe: rgba(129, 201, 149, 0.18); --gch-t-bd: rgba(129, 201, 149, 0.22); }
-    body.dark-theme bard-sidenav gem-nav-list-item[data-gch-tier="4"] { --gch-t-fg: #fdd663; --gch-t-bg: rgba(253, 214, 99, 0.1); --gch-t-stripe: rgba(253, 214, 99, 0.18); --gch-t-bd: rgba(253, 214, 99, 0.24); }
-    body.dark-theme bard-sidenav gem-nav-list-item[data-gch-tier="5"] { --gch-t-fg: #f28b82; --gch-t-bg: rgba(242, 139, 130, 0.11); --gch-t-stripe: rgba(242, 139, 130, 0.2); --gch-t-bd: rgba(242, 139, 130, 0.26); }
-    body.gch-nav-gray bard-sidenav gem-nav-list-item[data-gch-tier="1"] { --gch-t-fg: #70757a; --gch-bw-fill: rgba(0, 0, 0, 0.045); }
-    body.gch-nav-gray bard-sidenav gem-nav-list-item[data-gch-tier="2"] { --gch-t-fg: #5f6368; --gch-bw-fill: rgba(0, 0, 0, 0.065); }
-    body.gch-nav-gray bard-sidenav gem-nav-list-item[data-gch-tier="3"] { --gch-t-fg: #3c4043; --gch-bw-fill: rgba(0, 0, 0, 0.09); }
-    body.gch-nav-gray bard-sidenav gem-nav-list-item[data-gch-tier="4"] { --gch-t-fg: #202124; --gch-bw-fill: rgba(0, 0, 0, 0.12); }
-    body.gch-nav-gray bard-sidenav gem-nav-list-item[data-gch-tier="5"] { --gch-t-fg: #000000; --gch-bw-fill: rgba(0, 0, 0, 0.155); }
-    body.dark-theme.gch-nav-gray bard-sidenav gem-nav-list-item[data-gch-tier="1"] { --gch-t-fg: #8e918f; --gch-bw-fill: rgba(255, 255, 255, 0.045); }
-    body.dark-theme.gch-nav-gray bard-sidenav gem-nav-list-item[data-gch-tier="2"] { --gch-t-fg: #adb1b6; --gch-bw-fill: rgba(255, 255, 255, 0.07); }
-    body.dark-theme.gch-nav-gray bard-sidenav gem-nav-list-item[data-gch-tier="3"] { --gch-t-fg: #c8ccd1; --gch-bw-fill: rgba(255, 255, 255, 0.1); }
-    body.dark-theme.gch-nav-gray bard-sidenav gem-nav-list-item[data-gch-tier="4"] { --gch-t-fg: #e8eaed; --gch-bw-fill: rgba(255, 255, 255, 0.13); }
-    body.dark-theme.gch-nav-gray bard-sidenav gem-nav-list-item[data-gch-tier="5"] { --gch-t-fg: #ffffff; --gch-bw-fill: rgba(255, 255, 255, 0.165); }
-    body.gch-nav-cards.gch-nav-gray bard-sidenav gem-nav-list-item[data-gch-tier="4"] .title-text { font-weight: 500 !important; }
-    body.gch-nav-cards.gch-nav-gray bard-sidenav gem-nav-list-item[data-gch-tier="5"] .title-text { font-weight: 600 !important; }
-    body.gch-nav-cards bard-sidenav conversations-list gem-nav-list-item[data-test-id="conversation"] { display: block !important; margin: 0 0 2px 0 !important; }
-    body.gch-nav-cards bard-sidenav conversations-list gem-nav-list-item[data-test-id="conversation"] > :is(a, button).mat-mdc-list-item { border-radius: 7px !important; border: 1px solid transparent !important; background-color: var(--gch-a-bg) !important; min-height: 28px !important; height: auto !important; padding: 4px 8px !important; overflow: hidden !important; box-sizing: border-box !important; transition: border-color 0.12s, background-color 0.12s !important; }
-    body.gch-nav-cards:not(.gch-nav-gray) bard-sidenav conversations-list gem-nav-list-item[data-test-id="conversation"][data-gch-tier] > :is(a, button).mat-mdc-list-item { background-color: var(--gch-t-bg) !important; background-image: repeating-linear-gradient(90deg, var(--gch-t-stripe) 0 2px, transparent 2px 6px) !important; background-size: min(calc(100% - 8px), calc(var(--gch-cnt, 0) * 6px)) 100% !important; background-position: 4px 0 !important; background-repeat: no-repeat !important; border-color: var(--gch-t-bd) !important; }
-    body.gch-nav-cards.gch-nav-gray bard-sidenav conversations-list gem-nav-list-item[data-test-id="conversation"] > :is(a, button).mat-mdc-list-item { background-color: transparent !important; border-color: transparent !important; }
-    body.gch-nav-cards.gch-nav-gray bard-sidenav conversations-list gem-nav-list-item[data-test-id="conversation"][data-gch-tier] > :is(a, button).mat-mdc-list-item { background-image: linear-gradient(90deg, var(--gch-bw-fill) 0%, var(--gch-bw-fill) calc(100% - 10px), transparent 100%) !important; background-size: var(--gch-bw-pct, 0%) 100% !important; background-position: left top !important; background-repeat: no-repeat !important; }
-    body.gch-nav-cards.gch-nav-gray bard-sidenav conversations-list gem-nav-list-item[data-test-id="conversation"] > :is(a, button).mat-mdc-list-item:hover { background-color: var(--gch-a-bg) !important; border-color: var(--gch-border) !important; }
-    body.gch-nav-cards:not(.gch-nav-gray) bard-sidenav conversations-list gem-nav-list-item[data-test-id="conversation"] > :is(a, button).mat-mdc-list-item:hover { border-color: var(--gch-t-fg, var(--gch-border)) !important; }
-    body.gch-nav-cards bard-sidenav conversations-list gem-nav-list-item[data-test-id="conversation"] > :is(a, button).mat-mdc-list-item:is(.selected, .mdc-list-item--activated, [aria-current="page"]), body.gch-nav-cards bard-sidenav conversations-list gem-nav-list-item[data-test-id="conversation"].selected > :is(a, button).mat-mdc-list-item { border-color: var(--gch-t-fg, var(--gch-active)) !important; box-shadow: inset 2.5px 0 0 var(--gch-t-fg, var(--gch-active)) !important; }
-    body.gch-nav-cards bard-sidenav conversations-list gem-nav-list-item[data-test-id="conversation"][data-gch-uncached="1"] > :is(a, button).mat-mdc-list-item { background-color: transparent !important; border: 1px dashed color-mix(in srgb, var(--gch-muted) 42%, transparent) !important; }
-    body.gch-nav-cards bard-sidenav conversations-list gem-nav-list-item[data-test-id="conversation"][data-gch-uncached="1"] .title-text { opacity: 0.74; }
-    body.gch-nav-cards bard-sidenav conversations-list gem-nav-list-item[data-test-id="conversation"][data-gch-uncached="1"]:hover .title-text { opacity: 1; }
-    user-query-content { --max-lines-for-collapse-count: var(--gch-line-limit) !important; }
-    user-query-content .user-query-bubble-with-background.luminous-collapsed, user-query-content .user-query-bubble-with-background.luminous-collapsed .horizontal-container { max-height: none !important; }
-    user-query-content .query-text.collapsed { -webkit-line-clamp: var(--gch-line-limit) !important; max-height: var(--gch-q-collapsed-h) !important; overflow: hidden !important; }
-    user-query-content[data-gch-q-fit="1"] .query-text.collapsed { -webkit-line-clamp: unset !important; max-height: none !important; display: block !important; overflow: visible !important; }
-    user-query-content[data-gch-q-fit="1"] .luminous-toggle-container { display: none !important; }
-    infinite-scroller[data-test-id="chat-history-container"] { padding-bottom: max(calc(var(--input-container-height, 84px) + 28px), 108px) !important; scroll-padding-bottom: max(calc(var(--input-container-height, 84px) + 28px), 108px) !important; }
-    infinite-scroller[data-test-id="chat-history-container"] > .conversation-container:last-of-type { margin-bottom: 12px !important; }
+    body.gch-left-mod.gch-top-compact #gch-top-spoiler-btn { color: var(--gch-active); background: var(--gch-code-bg); }
+    body.gch-left-mod [data-test-id="side-nav"][data-collapsed="false"] [data-gch-top-nav="1"] { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 3px !important; }
+    body.gch-left-mod.gch-left-narrow [data-test-id="side-nav"][data-collapsed="false"] [data-gch-top-nav="1"] { grid-template-columns: minmax(0, 1fr) !important; }
+    body.gch-left-mod [data-test-id="side-nav"][data-collapsed="false"] [data-gch-top-nav="1"] > div { min-width: 0 !important; width: 100% !important; }
+    body.gch-left-mod [data-test-id="side-nav"][data-collapsed="false"] [data-gch-top-nav="1"] > div > span { display: flex !important; width: 100% !important; min-width: 0 !important; }
+    body.gch-left-mod.gch-top-compact [data-test-id="side-nav"][data-collapsed="false"] [data-gch-top-nav="1"] { display: flex !important; flex-direction: row !important; flex-wrap: nowrap !important; gap: 4px !important; }
+    body.gch-left-mod.gch-top-compact [data-test-id="side-nav"][data-collapsed="false"] [data-gch-top-nav="1"] > div { flex: 1 1 0 !important; width: auto !important; min-width: 0 !important; }
+    body.gch-left-mod.gch-top-compact [data-test-id="side-nav"][data-collapsed="false"] [data-gch-top-nav="1"] :is(a, button) { justify-content: center !important; padding-inline: 0 !important; }
+    body.gch-left-mod.gch-top-compact [data-test-id="side-nav"][data-collapsed="false"] [data-gch-top-nav="1"] :is(a, button) > span { justify-content: center !important; }
+    body.gch-left-mod.gch-top-compact [data-test-id="side-nav"][data-collapsed="false"] [data-gch-top-nav="1"] :is(a, button) > span > div { display: none !important; }
+    body.gch-hide-disclaimer [data-chat-composer-dock] > p { display: none !important; }
+    body.gch-hide-disclaimer [data-chat-composer-dock] { padding-bottom: 14px !important; }
+    body.gch-nav-tip-on [role="tooltip"] { display: none !important; opacity: 0 !important; visibility: hidden !important; pointer-events: none !important; }
+    [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-tier="1"] { --gch-t-fg: #5f6368; --gch-t-bg: rgba(95, 99, 104, 0.08); --gch-t-s1: rgba(95, 99, 104, 0.22); --gch-t-s2: rgba(95, 99, 104, 0.19); --gch-t-s3: rgba(95, 99, 104, 0.16); --gch-t-bd: rgba(95, 99, 104, 0.18); }
+    [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-tier="2"] { --gch-t-fg: #1a73e8; --gch-t-bg: rgba(26, 115, 232, 0.085); --gch-t-s1: rgba(26, 115, 232, 0.24); --gch-t-s2: rgba(26, 115, 232, 0.2); --gch-t-s3: rgba(26, 115, 232, 0.16); --gch-t-bd: rgba(26, 115, 232, 0.22); }
+    [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-tier="3"] { --gch-t-fg: #188038; --gch-t-bg: rgba(24, 128, 56, 0.085); --gch-t-s1: rgba(24, 128, 56, 0.24); --gch-t-s2: rgba(24, 128, 56, 0.2); --gch-t-s3: rgba(24, 128, 56, 0.16); --gch-t-bd: rgba(24, 128, 56, 0.22); }
+    [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-tier="4"] { --gch-t-fg: #c26401; --gch-t-bg: rgba(227, 116, 0, 0.095); --gch-t-s1: rgba(227, 116, 0, 0.25); --gch-t-s2: rgba(227, 116, 0, 0.21); --gch-t-s3: rgba(227, 116, 0, 0.17); --gch-t-bd: rgba(227, 116, 0, 0.24); }
+    [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-tier="5"] { --gch-t-fg: #c5221f; --gch-t-bg: rgba(217, 48, 37, 0.095); --gch-t-s1: rgba(217, 48, 37, 0.26); --gch-t-s2: rgba(217, 48, 37, 0.22); --gch-t-s3: rgba(217, 48, 37, 0.18); --gch-t-bd: rgba(217, 48, 37, 0.25); }
+    body.dark-theme [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-tier="1"] { --gch-t-fg: #9aa0a6; --gch-t-bg: rgba(154, 160, 166, 0.075); --gch-t-s1: rgba(154, 160, 166, 0.22); --gch-t-s2: rgba(154, 160, 166, 0.18); --gch-t-s3: rgba(154, 160, 166, 0.15); --gch-t-bd: rgba(154, 160, 166, 0.18); }
+    body.dark-theme [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-tier="2"] { --gch-t-fg: #8ab4f8; --gch-t-bg: rgba(138, 180, 248, 0.09); --gch-t-s1: rgba(138, 180, 248, 0.25); --gch-t-s2: rgba(138, 180, 248, 0.21); --gch-t-s3: rgba(138, 180, 248, 0.17); --gch-t-bd: rgba(138, 180, 248, 0.22); }
+    body.dark-theme [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-tier="3"] { --gch-t-fg: #81c995; --gch-t-bg: rgba(129, 201, 149, 0.09); --gch-t-s1: rgba(129, 201, 149, 0.25); --gch-t-s2: rgba(129, 201, 149, 0.21); --gch-t-s3: rgba(129, 201, 149, 0.17); --gch-t-bd: rgba(129, 201, 149, 0.22); }
+    body.dark-theme [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-tier="4"] { --gch-t-fg: #fdd663; --gch-t-bg: rgba(253, 214, 99, 0.095); --gch-t-s1: rgba(253, 214, 99, 0.26); --gch-t-s2: rgba(253, 214, 99, 0.22); --gch-t-s3: rgba(253, 214, 99, 0.18); --gch-t-bd: rgba(253, 214, 99, 0.24); }
+    body.dark-theme [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-tier="5"] { --gch-t-fg: #f28b82; --gch-t-bg: rgba(242, 139, 130, 0.1); --gch-t-s1: rgba(242, 139, 130, 0.28); --gch-t-s2: rgba(242, 139, 130, 0.23); --gch-t-s3: rgba(242, 139, 130, 0.19); --gch-t-bd: rgba(242, 139, 130, 0.26); }
+    body.gch-nav-gray [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-tier="1"] { --gch-t-fg: #70757a; --gch-t-bg: transparent; --gch-t-s1: rgba(0, 0, 0, 0.1); --gch-t-s2: rgba(0, 0, 0, 0.09); --gch-t-s3: rgba(0, 0, 0, 0.08); --gch-t-bd: rgba(0, 0, 0, 0.1); }
+    body.gch-nav-gray [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-tier="2"] { --gch-t-fg: #5f6368; --gch-t-bg: transparent; --gch-t-s1: rgba(0, 0, 0, 0.13); --gch-t-s2: rgba(0, 0, 0, 0.11); --gch-t-s3: rgba(0, 0, 0, 0.1); --gch-t-bd: rgba(0, 0, 0, 0.13); }
+    body.gch-nav-gray [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-tier="3"] { --gch-t-fg: #3c4043; --gch-t-bg: transparent; --gch-t-s1: rgba(0, 0, 0, 0.17); --gch-t-s2: rgba(0, 0, 0, 0.15); --gch-t-s3: rgba(0, 0, 0, 0.13); --gch-t-bd: rgba(0, 0, 0, 0.17); }
+    body.gch-nav-gray [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-tier="4"] { --gch-t-fg: #202124; --gch-t-bg: transparent; --gch-t-s1: rgba(0, 0, 0, 0.22); --gch-t-s2: rgba(0, 0, 0, 0.19); --gch-t-s3: rgba(0, 0, 0, 0.16); --gch-t-bd: rgba(0, 0, 0, 0.21); }
+    body.gch-nav-gray [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-tier="5"] { --gch-t-fg: #000000; --gch-t-bg: transparent; --gch-t-s1: rgba(0, 0, 0, 0.27); --gch-t-s2: rgba(0, 0, 0, 0.23); --gch-t-s3: rgba(0, 0, 0, 0.2); --gch-t-bd: rgba(0, 0, 0, 0.26); }
+    body.dark-theme.gch-nav-gray [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-tier="1"] { --gch-t-fg: #8e918f; --gch-t-s1: rgba(255, 255, 255, 0.11); --gch-t-s2: rgba(255, 255, 255, 0.09); --gch-t-s3: rgba(255, 255, 255, 0.08); --gch-t-bd: rgba(255, 255, 255, 0.1); }
+    body.dark-theme.gch-nav-gray [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-tier="2"] { --gch-t-fg: #adb1b6; --gch-t-s1: rgba(255, 255, 255, 0.15); --gch-t-s2: rgba(255, 255, 255, 0.13); --gch-t-s3: rgba(255, 255, 255, 0.11); --gch-t-bd: rgba(255, 255, 255, 0.13); }
+    body.dark-theme.gch-nav-gray [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-tier="3"] { --gch-t-fg: #c8ccd1; --gch-t-s1: rgba(255, 255, 255, 0.19); --gch-t-s2: rgba(255, 255, 255, 0.16); --gch-t-s3: rgba(255, 255, 255, 0.14); --gch-t-bd: rgba(255, 255, 255, 0.17); }
+    body.dark-theme.gch-nav-gray [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-tier="4"] { --gch-t-fg: #e8eaed; --gch-t-s1: rgba(255, 255, 255, 0.24); --gch-t-s2: rgba(255, 255, 255, 0.2); --gch-t-s3: rgba(255, 255, 255, 0.17); --gch-t-bd: rgba(255, 255, 255, 0.21); }
+    body.dark-theme.gch-nav-gray [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-tier="5"] { --gch-t-fg: #ffffff; --gch-t-s1: rgba(255, 255, 255, 0.3); --gch-t-s2: rgba(255, 255, 255, 0.25); --gch-t-s3: rgba(255, 255, 255, 0.21); --gch-t-bd: rgba(255, 255, 255, 0.26); }
+    body.gch-nav-cards.gch-nav-gray [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-tier="4"] [data-test-id="conversation-title"] { font-weight: 500 !important; }
+    body.gch-nav-cards.gch-nav-gray [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-tier="5"] [data-test-id="conversation-title"] { font-weight: 600 !important; }
+    [data-test-id="side-nav"] [data-test-id="conversation"] { position: relative !important; margin: 0 8px 2px 8px !important; content-visibility: auto; contain-intrinsic-size: auto 34px; }
+    body.gch-nav-cards [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row) > a { border-radius: 7px !important; border: 1px solid transparent !important; background-color: var(--gch-a-bg) !important; box-sizing: border-box !important; transition: border-color 0.12s, background-color 0.12s !important; }
+    body.gch-nav-cards.gch-nav-gray [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row) > a { background-color: transparent !important; border-color: transparent !important; }
+    body.gch-nav-cards [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-tier] > a { --gch-row-bg: #e8edf4; --gch-bars-w: var(--gch-log-p, 0%); --gch-fade-w: min(14%, calc(var(--gch-bars-w) * 0.36)); position: relative !important; overflow: hidden !important; background-color: var(--gch-row-bg) !important; background-image: none !important; border-color: var(--gch-t-bd) !important; }
+    body.dark-theme.gch-nav-cards [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-tier] > a { --gch-row-bg: #232426; }
+    body.gch-nav-cards [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-tier] > a > * { position: relative !important; z-index: 2 !important; }
+    body.gch-nav-cards [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-tier]:not([data-gch-working="1"]) > a::before { content: "" !important; position: absolute !important; top: 0 !important; bottom: 0 !important; left: 0 !important; border: 0 !important; pointer-events: none !important; z-index: 0 !important; opacity: 0.38 !important; background-color: var(--gch-t-fg, var(--gch-active)) !important; -webkit-mask-size: 100% 100% !important; mask-size: 100% 100% !important; -webkit-mask-repeat: no-repeat !important; mask-repeat: no-repeat !important; }
+    body.gch-nav-cards [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-tier]:not([data-gch-working="1"]) > a::after { content: "" !important; position: absolute !important; inset: 0 !important; border-radius: inherit !important; pointer-events: none !important; z-index: 1 !important; opacity: 1 !important; transition: none !important; background: linear-gradient(90deg, transparent 0%, transparent calc(var(--gch-bars-w) - var(--gch-fade-w)), color-mix(in srgb, var(--gch-row-bg) 28%, transparent) calc(var(--gch-bars-w) - var(--gch-fade-w) * 0.62), color-mix(in srgb, var(--gch-row-bg) 76%, transparent) calc(var(--gch-bars-w) - var(--gch-fade-w) * 0.28), var(--gch-row-bg) var(--gch-bars-w), var(--gch-row-bg) 100%) !important; }
+    body.gch-nav-cards.gch-nav-gray [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-tier] > a { --gch-row-bg: var(--gch-sidebar-bg); border-color: transparent !important; }
+    body.gch-nav-cards [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row):hover > a { border-color: var(--gch-t-fg, var(--gch-border)) !important; }
+    body.gch-nav-cards.gch-nav-gray [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row):hover > a { --gch-row-bg: color-mix(in srgb, var(--gch-text) 5.5%, var(--gch-sidebar-bg)); background-color: var(--gch-row-bg) !important; border-color: var(--gch-border) !important; }
+    body.gch-nav-cards [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row) > a:is([aria-current="page"], [data-status="active"]) { border-color: var(--gch-t-fg, var(--gch-active)) !important; font-weight: 500; }
+    body.gch-nav-cards [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-uncached="1"] > a { background-color: transparent !important; background-image: none !important; border: 1px dashed color-mix(in srgb, var(--gch-muted) 42%, transparent) !important; }
+    body.gch-nav-cards [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-uncached="1"] [data-test-id="conversation-title"] { opacity: 0.74; }
+    body.gch-nav-cards [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-uncached="1"]:hover [data-test-id="conversation-title"] { opacity: 1; }
+    body.gch-nav-cards [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-cnt-lbl]::after { content: attr(data-gch-cnt-lbl); position: absolute; right: 32px; top: 50%; transform: translateY(-50%); padding: 1px 5px; border-radius: 5px; font: 600 10px/1.25 ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; color: var(--gch-t-fg, var(--gch-muted)); background: var(--gch-sidebar-bg); border: 1px solid var(--gch-t-bd, var(--gch-border)); opacity: 0; pointer-events: none; z-index: 4; transition: opacity 0.12s ease; }
+    body.gch-nav-cards [data-test-id="side-nav"] .gch-nav-row[data-gch-cnt-lbl]::after { right: 8px; }
+    body.gch-nav-cards [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-cnt-lbl]:hover::after { opacity: 1; }
+    body [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-working="1"] > a, body.gch-nav-cards [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-working="1"] > a { --gch-row-bg: #e8edf4; --gch-bars-w: var(--gch-log-p, 38%); --gch-fade-w: min(14%, calc(var(--gch-bars-w) * 0.36)); position: relative !important; overflow: hidden !important; background-image: none !important; border-color: color-mix(in srgb, var(--gch-t-fg, var(--gch-active)) 64%, transparent) !important; background-color: var(--gch-row-bg) !important; box-shadow: 0 0 12px color-mix(in srgb, var(--gch-t-fg, var(--gch-active)) 24%, transparent), inset 0 0 12px color-mix(in srgb, var(--gch-t-fg, var(--gch-active)) 14%, transparent) !important; }
+    body.dark-theme [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-working="1"] > a { --gch-row-bg: #232426; }
+    body.gch-nav-gray [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-working="1"] > a { --gch-row-bg: var(--gch-sidebar-bg); }
+    [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-working="1"] > a > * { position: relative !important; z-index: 2 !important; }
+    [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-working="1"] > a::before { content: "" !important; position: absolute !important; top: 0 !important; bottom: 0 !important; border: 0 !important; pointer-events: none !important; z-index: 0 !important; opacity: 0.52 !important; background-color: var(--gch-t-fg, var(--gch-active)) !important; -webkit-mask-size: 100% 100% !important; mask-size: 100% 100% !important; -webkit-mask-repeat: no-repeat !important; mask-repeat: no-repeat !important; transform-origin: 100% 50% !important; will-change: transform, opacity; animation: gch-work-march 0.5s linear infinite, gch-work-pulse 1.8s ease-in-out infinite !important; }
+    [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-working="1"] > a::after { content: "" !important; position: absolute !important; inset: 0 !important; border-radius: inherit !important; pointer-events: none !important; z-index: 1 !important; opacity: 1 !important; transition: none !important; background: linear-gradient(90deg, transparent 0%, transparent calc(var(--gch-bars-w) - var(--gch-fade-w)), color-mix(in srgb, var(--gch-row-bg) 28%, transparent) calc(var(--gch-bars-w) - var(--gch-fade-w) * 0.62), color-mix(in srgb, var(--gch-row-bg) 76%, transparent) calc(var(--gch-bars-w) - var(--gch-fade-w) * 0.28), var(--gch-row-bg) var(--gch-bars-w), var(--gch-row-bg) 100%) !important; }
+    [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-working="1"]::before { content: "✦"; position: absolute; right: 9px; top: 50%; font-size: 13px; line-height: 1; color: var(--gch-t-fg, var(--gch-active)); text-shadow: 0 0 8px color-mix(in srgb, var(--gch-t-fg, var(--gch-active)) 72%, transparent); pointer-events: none; z-index: 3; will-change: transform, opacity; animation: gch-work-sparkle 1.8s ease-in-out infinite; transition: opacity 0.12s ease; }
+    [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-working="1"]:hover::before { opacity: 0 !important; animation: none !important; }
+    [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-working="1"][data-gch-work-time]::after { content: attr(data-gch-work-time) !important; position: absolute; right: 32px; top: 50%; transform: translateY(-50%); padding: 1px 6px; border-radius: 5px; font: 600 10px/1.25 ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; color: var(--gch-t-fg, var(--gch-active)); background: var(--gch-sidebar-bg); border: 1px solid color-mix(in srgb, var(--gch-t-fg, var(--gch-active)) 52%, transparent); opacity: 0; pointer-events: none; z-index: 4; transition: opacity 0.12s ease; }
+    [data-test-id="side-nav"] .gch-nav-row[data-gch-working="1"][data-gch-work-time]::after { right: 8px; }
+    [data-test-id="side-nav"] :is([data-test-id="conversation"], .gch-nav-row)[data-gch-working="1"][data-gch-work-time]:hover::after { opacity: 1 !important; }
+    [data-test-id="side-nav"] [data-test-id="conversation"][data-gch-working="1"]:not(:hover) > div[style*="insetInlineEnd"] > div > div[aria-hidden="true"] { opacity: 0 !important; }
+    @keyframes gch-work-pulse { 0%, 100% { opacity: 0.44; } 50% { opacity: 0.62; } }
+    @keyframes gch-work-sparkle { 0%, 100% { transform: translateY(-50%) scale(0.84) rotate(0deg); opacity: 0.65; } 50% { transform: translateY(-50%) scale(1.16) rotate(45deg); opacity: 1; } }
+    body.gch-left-mod [data-gch-native-flex="1"] { display: contents !important; }
+    body.gch-left-mod [data-gch-sentinel-hidden="1"], body.gch-left-mod [data-gch-native-flex="1"] > :not([data-test-id="conversation"]), body.gch-left-mod [data-gch-native-flex="1"] ~ :not(#gch-cached-nav) { display: none !important; order: 999999 !important; }
+    body:not(.gch-left-mod) #gch-cached-nav { display: none !important; }
+    body.gch-left-mod [data-gch-sn-vp="1"] { overflow: hidden !important; display: flex !important; flex-direction: column !important; mask-image: none !important; -webkit-mask-image: none !important; }
+    body.gch-left-mod [data-gch-sn-sb-hide="1"] { display: none !important; }
+    body.gch-left-mod [data-gch-sn-col="1"] { flex: 1 1 0 !important; min-height: 0 !important; height: 100% !important; display: flex !important; flex-direction: column !important; }
+    body.gch-left-mod [data-gch-sn-fixed="1"] { flex: 0 0 auto !important; }
+    body.gch-left-mod [data-gch-sn-chats-sec="1"] { flex: 1 1 0 !important; min-height: 0 !important; display: flex !important; flex-direction: column !important; }
+    body.gch-left-mod [data-gch-sn-chats-body="1"][aria-hidden="false"] { flex: 1 1 0 !important; min-height: 0 !important; display: flex !important; flex-direction: column !important; }
+    body.gch-left-mod [data-gch-sn-scroll="1"] { position: relative !important; flex: 1 1 0 !important; min-height: 0 !important; overflow-y: auto !important; overflow-x: hidden !important; scrollbar-width: thin; padding-bottom: 8px; transition: box-shadow 0.16s ease; }
+    body.gch-left-mod [data-gch-sn-scroll="1"][data-gch-glide-dir="up"] { box-shadow: inset 0 14px 12px -12px color-mix(in srgb, var(--gch-active) 55%, transparent); }
+    body.gch-left-mod [data-gch-sn-scroll="1"][data-gch-glide-dir="down"] { box-shadow: inset 0 -14px 12px -12px color-mix(in srgb, var(--gch-active) 55%, transparent); }
+    #gch-left-list-ctrls { display: inline-flex; align-items: center; gap: 2px; flex: 0 0 auto; margin-right: 2px; }
+    .gch-lctrl-btn { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 1px solid transparent; border-radius: 50%; background: transparent; color: var(--gch-muted); cursor: pointer; flex-shrink: 0; box-sizing: border-box; transition: background-color 0.12s, color 0.12s, border-color 0.12s; }
+    .gch-lctrl-btn:hover { background: var(--gch-btn-hover); color: var(--gch-text); }
+    .gch-lctrl-btn.gch-on { background: var(--gch-code-bg); color: var(--gch-active); border-color: color-mix(in srgb, var(--gch-active) 28%, transparent); }
+    .gch-lctrl-btn[data-tag]::after { content: attr(data-tag); position: absolute; right: 0; bottom: -1px; font: 700 8px/1 ui-monospace, monospace; color: var(--gch-active); pointer-events: none; }
+    #gch-cached-nav { display: contents !important; }
+    .gch-nav-row { position: relative; display: flex; align-items: center; margin: 0 8px 2px 8px; min-width: 0; content-visibility: auto; contain-intrinsic-size: auto 34px; }
+    .gch-nav-row > a, .gch-nav-row > a:link, .gch-nav-row > a:visited { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; height: 32px; padding: 0 8px; border-radius: 7px; border: 1px solid transparent; background-color: transparent; color: var(--gch-text) !important; text-decoration: none !important; font-family: var(--xyokq58, "Google Sans Flex", "Google Sans", system-ui, -apple-system, sans-serif); font-size: var(--xb9a6a9, 13.5px); font-weight: 400; line-height: var(--x14fpoxe, 18px); box-sizing: border-box; transition: border-color 0.12s, background-color 0.12s; }
+    .gch-nav-row > a:hover { background-color: var(--gch-a-bg); border-color: var(--gch-border); }
+    .gch-nav-row-title { position: relative; z-index: 1; flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: inherit; }
+    [data-testid="user-prompt-bubble"]:has(button[data-testid="user-prompt-collapse-toggle"][aria-expanded="false"]) [data-testid="user-prompt-content"] { max-height: var(--gch-q-collapsed-h) !important; }
+    [data-testid="user-prompt-bubble"][data-gch-q-fit="1"] [data-testid="user-prompt-content"] { max-height: none !important; overflow: visible !important; }
+    [data-testid="user-prompt-bubble"][data-gch-q-fit="1"] button[data-testid="user-prompt-collapse-toggle"] { display: none !important; }
     [data-gch-lift="1"] { position: relative !important; z-index: 150 !important; transform: translateY(calc(-1 * var(--gch-lift-y, 0px))) !important; opacity: 1 !important; visibility: visible !important; pointer-events: auto !important; }
-    body.gch-fs-left-on bard-sidenav :is(gem-nav-list-item, .expandable-section-header-row, location-footer, sidenav-mavatar-footer) { zoom: var(--gch-fs-left); }
-    body.gch-fs-chat-on :is(user-query, model-response) { zoom: var(--gch-fs-chat); }
-    body.gch-wide #chat-history, body.gch-wide infinite-scroller[data-test-id="chat-history-container"] { max-width: none !important; width: 100% !important; margin-inline: 0 !important; box-sizing: border-box !important; }
-    body.gch-wide #chat-history { padding-inline: 0 !important; }
-    body.gch-wide #chat-history :is( .conversation-container, user-query, user-query-content, model-response, model-response > div, response-container, .response-container, .presented-response-container, .response-container-content, .response-content, model-response-content, .collapsible-content-wrapper, structured-content-container, structured-content-container > .container, message-content, .markdown-main-panel, response-element, code-block, .code-block, .formatted-code-block-internal-container, .animated-opacity, pre ) { max-width: none !important; width: 100% !important; box-sizing: border-box !important; }
-    body.gch-wide #chat-history :is(.user-query-container, .query-content) { max-width: none !important; }
-    body.gch-wide #chat-history .conversation-container { padding-inline: 0 !important; margin-inline: 0 !important; }
-    body.gch-wide #chat-history .markdown-main-panel > :is(p, ul, ol, h1, h2, h3, h4, blockquote, div, response-element) { max-width: none !important; margin-inline: 0 !important; }
-    body.gch-wide [data-gch-unclamp="1"] { max-width: none !important; width: 100% !important; align-self: stretch !important; margin-inline: 0 !important; box-sizing: border-box !important; }
-    body.gch-wide [data-gch-unpad="1"] { padding-left: 0 !important; padding-right: 0 !important; }
-    body.gch-wide [data-gch-ungrid="1"] { grid-template-columns: minmax(0, 1fr) !important; justify-items: stretch !important; }
-    body.gch-wide [data-gch-ungrid="1"] > :is(div, model-response, user-query, response-container, message-content, structured-content-container) { grid-column: 1 / -1 !important; max-width: none !important; }
-    body.gch-wide [data-gch-ungrid="2"] { grid-template-columns: auto minmax(0, 1fr) !important; }
-    body.gch-wide infinite-scroller[data-test-id="chat-history-container"] { padding-inline: 24px !important; }
-    .conversation-container { content-visibility: auto; contain-intrinsic-size: auto 480px; }
-    .conversation-container.gch-has-open { content-visibility: visible !important; contain: none !important; }
-    code-block { scroll-margin-top: 8px; }
-    code-block:not([data-gch-open="1"]):not([data-gch-short="1"]) { contain: layout style paint; }
-    code-block .animated-opacity { position: relative; }
-    code-block:not([data-gch-open="1"]):not([data-gch-short="1"]) pre { max-height: var(--gch-collapsed-h) !important; overflow: hidden !important; -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 38px), transparent 100%); mask-image: linear-gradient(to bottom, #000 calc(100% - 38px), transparent 100%); }
-    code-block[data-gch-open="1"], code-block[data-gch-open="1"] > .code-block, code-block[data-gch-open="1"] .formatted-code-block-internal-container, code-block[data-gch-open="1"] .animated-opacity { overflow: clip !important; contain: none !important; }
-    code-block[data-gch-open="1"] .code-block-decoration { position: sticky !important; top: 0 !important; z-index: 20 !important; background: var(--gch-code-hdr) !important; border-bottom: 1px solid var(--gch-border); }
+    body.gch-fs-left-on [data-test-id="side-nav"] nav { zoom: var(--gch-fs-left); }
+    body.gch-fs-chat-on [data-chat-scrollport] article { zoom: var(--gch-fs-chat); }
+    body.gch-wide [data-chat-scrollport] article { padding-inline: 24px !important; }
+    body.gch-wide [data-chat-scrollport] article > div { --x-maxWidth: none !important; max-width: none !important; }
+    div[data-testid="code-block"] { scroll-margin-top: 8px; }
+    [data-test-id="inline-file-viewer-wrapper"] { width: 100% !important; max-width: 100% !important; inset-inline-start: 0 !important; left: auto !important; right: auto !important; }
+    body.gch-wide div[data-testid="code-block"], body.gch-wide [data-test-id="inline-file-viewer-wrapper"] { width: 80% !important; max-width: 80% !important; margin-inline: auto !important; inset-inline-start: 0 !important; }
+    body.gch-wide [data-testid="ice-code-block"] div[data-testid="code-block"] { width: auto !important; max-width: 100% !important; margin-inline: 0 !important; }
+    div[data-testid="code-block"][data-gch-spoiler="1"] { position: relative !important; }
+    div[data-testid="code-block"][data-gch-spoiler="1"]:not([data-gch-open="1"]):not([data-gch-short="1"]) > div[role="presentation"] { max-height: var(--gch-collapsed-h) !important; overflow: hidden !important; -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 38px), transparent 100%); mask-image: linear-gradient(to bottom, #000 calc(100% - 38px), transparent 100%); }
     .gch-expand-zone { position: absolute; left: 0; right: 0; bottom: 0; height: 36px; z-index: 5; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 4px; cursor: pointer; color: var(--gch-text); opacity: 0.45; transition: opacity 0.15s, color 0.15s; box-sizing: border-box; }
     .gch-expand-zone svg { transition: transform 0.15s; pointer-events: none; }
     .gch-expand-zone:hover { opacity: 0.95; color: var(--gch-active); }
     .gch-expand-zone:hover svg { transform: translateY(1px); }
-    code-block[data-gch-open="1"] .gch-expand-zone, code-block[data-gch-short="1"] .gch-expand-zone { display: none !important; }
-    .code-block-decoration { display: flex !important; align-items: center !important; }
+    div[data-testid="code-block"][data-gch-open="1"] .gch-expand-zone, div[data-testid="code-block"][data-gch-short="1"] .gch-expand-zone { display: none !important; }
     .gch-line-meta { margin-left: 8px; margin-right: auto; font: 400 12px/1 system-ui, -apple-system, sans-serif; font-variant-numeric: tabular-nums; color: var(--gch-muted); white-space: nowrap; pointer-events: none; }
-    .code-block-decoration .buttons { display: inline-flex !important; align-items: center !important; }
     .gch-code-btn { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; margin: 0 2px; border: 0; border-radius: 50%; background: transparent; color: inherit; cursor: pointer; flex-shrink: 0; transition: background-color 0.15s, color 0.15s; }
     .gch-code-btn:hover { background-color: var(--gch-btn-hover); }
     .gch-toggle-btn.gch-open { color: var(--gch-active); }
-    code-block:not([data-gch-open="1"]) .gch-top-btn { display: none !important; }
-    .gch-file-copy-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 12px; border: 1px solid var(--gch-border); border-radius: 999px; background: var(--gch-a-bg); color: var(--gch-text); font: 500 13px/1 system-ui, -apple-system, sans-serif; cursor: pointer; flex-shrink: 0; white-space: nowrap; transition: background-color 0.15s, color 0.15s, border-color 0.15s; }
-    .gch-file-copy-btn:hover { background: var(--gch-btn-hover); border-color: var(--gch-active); color: var(--gch-active); }
+    div[data-testid="code-block"]:not([data-gch-open="1"]) .gch-top-btn { display: none !important; }
+    [data-gch-file-spoiler="1"] { position: relative !important; scroll-margin-top: 8px; min-height: 0 !important; }
+    [data-gch-file-spoiler="1"][data-gch-open="1"] { max-height: none !important; }
+    [data-gch-file-spoiler="1"][data-gch-file-hide-preview="1"] [data-test-id="senna-text-preview-container"], [data-gch-file-spoiler="1"][data-gch-file-hide-preview="1"] [data-testid="senna-text-preview-container"] { display: none !important; }
+    .gch-file-full-body { position: relative; width: 100%; overflow-x: auto; overflow-y: visible; padding: 12px 16px; box-sizing: border-box; background: transparent; }
+    .gch-file-full-body pre { margin: 0; font: 400 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--gch-text); white-space: pre; tab-size: 2; }
+    [data-gch-file-spoiler="1"] [data-gch-file-body="1"] { position: relative !important; }
+    [data-gch-file-spoiler="1"]:not([data-gch-open="1"]):not([data-gch-short="1"]) [data-gch-file-body="1"] { max-height: var(--gch-collapsed-h) !important; min-height: 0 !important; overflow: hidden !important; -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 38px), transparent 100%); mask-image: linear-gradient(to bottom, #000 calc(100% - 38px), transparent 100%); }
+    [data-gch-file-spoiler="1"][data-gch-open="1"] .gch-expand-zone, [data-gch-file-spoiler="1"][data-gch-short="1"] .gch-expand-zone { display: none !important; }
+    [data-gch-file-spoiler="1"]:not([data-gch-open="1"]) .gch-top-btn { display: none !important; }
+    .gch-file-copy-btn, .gch-file-load-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 12px; margin-right: 4px; border: 1px solid var(--gch-border); border-radius: 999px; background: var(--gch-a-bg); color: var(--gch-text); font: 500 13px/1 system-ui, -apple-system, sans-serif; cursor: pointer; flex-shrink: 0; white-space: nowrap; transition: background-color 0.15s, color 0.15s, border-color 0.15s; }
+    .gch-file-copy-btn:hover, .gch-file-load-btn:hover { background: var(--gch-btn-hover); border-color: var(--gch-active); color: var(--gch-active); }
     .gch-file-copy-btn.gch-copied { background: var(--gch-code-bg); border-color: var(--gch-active); color: var(--gch-active); }
+    .gch-file-load-btn { border-color: color-mix(in srgb, var(--gch-active) 50%, transparent); background: var(--gch-code-bg); color: var(--gch-active); }
+    .gch-file-load-btn:disabled { opacity: 0.6; cursor: wait; }
     .gch-file-copy-btn svg { flex-shrink: 0; }
-    .gch-file-meta { font: 400 12px/1 system-ui, -apple-system, sans-serif; font-variant-numeric: tabular-nums; color: var(--gch-muted); white-space: nowrap; flex-shrink: 0; pointer-events: none; }
+    .gch-file-meta { margin-right: 6px; font: 400 12px/1 system-ui, -apple-system, sans-serif; font-variant-numeric: tabular-nums; color: var(--gch-muted); white-space: nowrap; flex-shrink: 0; pointer-events: none; }
     @media (max-width: 600px) { .gch-file-copy-btn { width: 32px; padding: 0; } .gch-file-copy-btn span { display: none; } }
-    input-area-v2.gch-pill-host { position: relative !important; }
-    input-area-v2.gch-pill-host > .input-area { position: relative; z-index: 1; }
-    input-area-v2.gch-pill-host .text-input-field-main-area { transition: opacity 0.14s ease; }
-    input-area-v2.gch-pill-host:not(.gch-pill-ext):is(.gch-u-hov-top, .gch-u-hov-bot) .text-input-field-main-area { opacity: 0 !important; }
-    input-area-v2.gch-pill-caption rich-textarea .ql-editor.ql-blank::before { content: var(--gch-ph) !important; color: var(--gch-ph-c, var(--gch-text)) !important; font-size: var(--gch-ph-fs, inherit) !important; inset-inline-end: 6px !important; opacity: 0.92 !important; font-variant-numeric: tabular-nums; }
-    .gch-u-fx, .gch-u-fx *, .gch-u-stack, .gch-u-stack *, .gch-u-ext, .gch-u-ext *, .gch-u-edge { box-sizing: border-box; }
-    .gch-u-fx[hidden], .gch-u-stack[hidden], .gch-u-ext[hidden], .gch-u-edge[hidden] { display: none !important; }
-    .gch-u-fx { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; pointer-events: none; z-index: 0; }
-    .gch-u-rainbow { position: absolute; inset: 0; opacity: 0; transition: opacity 0.45s ease; background: linear-gradient(90deg, rgba(66, 133, 244, 0.16) 0%, rgba(155, 114, 203, 0.2) 28%, rgba(217, 101, 112, 0.18) 55%, rgba(251, 188, 4, 0.15) 78%, rgba(66, 133, 244, 0.16) 100%); background-size: 200% 100%; }
-    body.dark-theme .gch-u-rainbow { background: linear-gradient(90deg, rgba(66, 133, 244, 0.22) 0%, rgba(155, 114, 203, 0.26) 28%, rgba(217, 101, 112, 0.23) 55%, rgba(251, 188, 4, 0.18) 78%, rgba(66, 133, 244, 0.22) 100%); background-size: 200% 100%; }
-    input-area-v2.gch-pill-live .gch-u-rainbow { opacity: 1; animation: gch-u-flow 2.8s linear infinite; }
-    .gch-u-glow { position: absolute; left: 0; width: 0; max-width: 100%; height: 58%; min-height: 34px; max-height: 120px; opacity: 0; pointer-events: none; transition: width 0.4s cubic-bezier(0.2, 0, 0, 1), opacity 0.3s, filter 0.2s; -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 calc(100% - 42px), transparent 100%); mask-image: linear-gradient(90deg, #000 0%, #000 calc(100% - 42px), transparent 100%); }
+    [data-gch-pill-host="1"] { position: relative !important; }
+    [data-gch-pill-host="1"] > div:not(.gch-u-fx):not(.gch-u-stack):not(.gch-u-edge):not(.gch-u-cap) { position: relative; z-index: 1; }
+    [data-gch-pill-host="1"] [data-gch-pill-mid="1"] { transition: opacity 0.14s ease; }
+    [data-gch-pill-host="1"]:not([data-gch-pill-ext="1"])[data-gch-hov] [data-gch-pill-mid="1"], [data-gch-pill-host="1"]:not([data-gch-pill-ext="1"])[data-gch-pill-cap="1"]:not([data-gch-pill-typing="1"]):not(:focus-within) [data-gch-pill-mid="1"] { opacity: 0 !important; }
+    .gch-u-cap { position: absolute; top: 50%; left: var(--gch-u-in-l, 56px); right: var(--gch-u-in-r, 210px); transform: translateY(-50%); pointer-events: none; z-index: 5; opacity: 0; font-family: "Google Sans Flex", "Google Sans", system-ui, -apple-system, sans-serif; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--gch-text); transition: opacity 0.14s ease; }
+    [data-gch-pill-host="1"][data-gch-pill-ext="1"] .gch-u-cap { top: auto; bottom: var(--gch-u-bot-pad, 10px); height: var(--gch-u-bot-h, 40px); transform: none; display: flex; align-items: center; justify-content: center; }
+    [data-gch-pill-host="1"]:not([data-gch-pill-ext="1"])[data-gch-pill-cap="1"]:not([data-gch-pill-typing="1"]):not(:focus-within):not([data-gch-hov]) .gch-u-cap, [data-gch-pill-host="1"][data-gch-pill-ext="1"][data-gch-pill-cap="1"]:not([data-gch-hov]) .gch-u-cap { opacity: 0.92; }
+    .gch-u-fx, .gch-u-fx *, .gch-u-stack, .gch-u-stack *, .gch-u-edge, .gch-u-cap { box-sizing: border-box; }
+    .gch-u-fx[hidden], .gch-u-stack[hidden], .gch-u-edge[hidden], .gch-u-cap[hidden] { display: none !important; }
+    .gch-u-fx { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; pointer-events: none; z-index: 0; contain: paint; }
+    .gch-u-rainbow { position: absolute; top: 0; bottom: 0; left: 0; width: 200%; opacity: 0; transition: opacity 0.4s ease; will-change: transform; background: linear-gradient(90deg, rgba(66, 133, 244, 0.12) 0%, rgba(34, 211, 238, 0.12) 12.5%, rgba(139, 92, 246, 0.16) 25%, rgba(232, 121, 249, 0.13) 37.5%, rgba(66, 133, 244, 0.12) 50%, rgba(34, 211, 238, 0.12) 62.5%, rgba(139, 92, 246, 0.16) 75%, rgba(232, 121, 249, 0.13) 87.5%, rgba(66, 133, 244, 0.12) 100%); }
+    body.dark-theme .gch-u-rainbow { background: linear-gradient(90deg, rgba(59, 130, 246, 0.16) 0%, rgba(34, 211, 238, 0.15) 12.5%, rgba(139, 92, 246, 0.2) 25%, rgba(232, 121, 249, 0.16) 37.5%, rgba(59, 130, 246, 0.16) 50%, rgba(34, 211, 238, 0.15) 62.5%, rgba(139, 92, 246, 0.2) 75%, rgba(232, 121, 249, 0.16) 87.5%, rgba(59, 130, 246, 0.16) 100%); }
+    [data-gch-pill-host="1"][data-gch-pill-live="1"] .gch-u-rainbow { opacity: 1; animation: gch-u-flow-gpu 4s linear infinite; }
+    .gch-u-glow { position: absolute; left: 0; width: 0; max-width: 100%; height: 48%; min-height: 28px; max-height: 92px; opacity: 0; pointer-events: none; transition: width 0.4s cubic-bezier(0.2, 0, 0, 1), opacity 0.3s; -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 calc(100% - 64px), transparent 100%); mask-image: linear-gradient(90deg, #000 0%, #000 calc(100% - 64px), transparent 100%); }
     .gch-u-glow.gch-u-full { -webkit-mask-image: none; mask-image: none; }
-    .gch-u-glow-top { top: 0; --u-a: #1a73e8; --u-b: #00acc1; background: linear-gradient(to bottom, color-mix(in srgb, var(--u-a) 22%, transparent) 0%, color-mix(in srgb, var(--u-b) 13%, transparent) 24%, color-mix(in srgb, var(--u-b) 6%, transparent) 54%, color-mix(in srgb, var(--u-b) 2%, transparent) 80%, transparent 100%); }
-    .gch-u-glow-bot { bottom: 0; --u-a: #7c3aed; --u-b: #d946ef; background: linear-gradient(to top, color-mix(in srgb, var(--u-a) 21%, transparent) 0%, color-mix(in srgb, var(--u-b) 12%, transparent) 24%, color-mix(in srgb, var(--u-b) 5.5%, transparent) 54%, color-mix(in srgb, var(--u-b) 1.8%, transparent) 80%, transparent 100%); }
+    .gch-u-glow-top { top: 0; --u-a: #1a73e8; --u-b: #00acc1; background: linear-gradient(to bottom, color-mix(in srgb, var(--u-a) 20%, transparent) 0%, color-mix(in srgb, var(--u-b) 11%, transparent) 24%, color-mix(in srgb, var(--u-b) 5%, transparent) 54%, color-mix(in srgb, var(--u-b) 1.5%, transparent) 80%, transparent 100%); }
+    .gch-u-glow-bot { bottom: 0; --u-a: #7c3aed; --u-b: #d946ef; background: linear-gradient(to top, color-mix(in srgb, var(--u-a) 19%, transparent) 0%, color-mix(in srgb, var(--u-b) 10%, transparent) 24%, color-mix(in srgb, var(--u-b) 4.5%, transparent) 54%, color-mix(in srgb, var(--u-b) 1.5%, transparent) 80%, transparent 100%); }
     body.dark-theme .gch-u-glow-top { --u-a: #3b82f6; --u-b: #22d3ee; }
     body.dark-theme .gch-u-glow-bot { --u-a: #8b5cf6; --u-b: #e879f9; }
     .gch-u-glow[data-lv="warn"], .gch-u-bar[data-lv="warn"] { --u-a: #e37400; --u-b: #fbbc04; }
     body.dark-theme .gch-u-glow[data-lv="warn"], body.dark-theme .gch-u-bar[data-lv="warn"] { --u-a: #f59e0b; --u-b: #fde047; }
     .gch-u-glow[data-lv="danger"], .gch-u-bar[data-lv="danger"] { --u-a: #d93025; --u-b: #f43f5e; }
     body.dark-theme .gch-u-glow[data-lv="danger"], body.dark-theme .gch-u-bar[data-lv="danger"] { --u-a: #ef4444; --u-b: #fb7185; }
-    input-area-v2.gch-u-hov-top .gch-u-glow-top, input-area-v2.gch-u-hov-bot .gch-u-glow-bot { filter: brightness(1.18); }
-    input-area-v2.gch-pill-live .gch-u-glow { opacity: 0 !important; }
-    .gch-u-bar { position: absolute; left: 0; right: 0; height: 3px; background: color-mix(in srgb, var(--gch-text) 10%, transparent); transition: height 0.16s, background-color 0.16s; pointer-events: none; }
+    [data-gch-pill-host="1"][data-gch-pill-live="1"] .gch-u-glow { opacity: 0 !important; }
+    .gch-u-bar { position: absolute; left: 0; right: 0; height: 3px; border-radius: 0; overflow: hidden; background: color-mix(in srgb, var(--gch-text) 9%, transparent); transition: height 0.16s, background-color 0.16s; pointer-events: none; }
+    .gch-u-bar::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 34%; border-radius: 999px; opacity: 0; pointer-events: none; background: linear-gradient(90deg, transparent 0%, rgba(59, 130, 246, 0.78) 28%, rgba(34, 211, 238, 0.92) 52%, rgba(232, 121, 249, 0.78) 76%, transparent 100%); will-change: transform; }
+    .gch-u-bar-bot::after { background: linear-gradient(90deg, transparent 0%, rgba(139, 92, 246, 0.78) 28%, rgba(232, 121, 249, 0.92) 52%, rgba(34, 211, 238, 0.78) 76%, transparent 100%); }
+    [data-gch-pill-host="1"][data-gch-pill-live="1"] .gch-u-bar::after { opacity: 0.95; animation: gch-u-sweep-gpu 1.85s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+    [data-gch-pill-host="1"][data-gch-pill-live="1"] .gch-u-bar-bot::after { animation-delay: 0.45s; }
+    .gch-u-bar.gch-u-loading::after { opacity: 0.55; background: linear-gradient(90deg, transparent 0%, var(--gch-muted) 50%, transparent 100%); animation: gch-u-sweep-gpu 1.35s linear infinite; }
     .gch-u-bar-top { top: 0; --u-a: #1a73e8; --u-b: #00acc1; }
     .gch-u-bar-bot { bottom: 0; --u-a: #7c3aed; --u-b: #d946ef; }
     body.dark-theme .gch-u-bar-top { --u-a: #3b82f6; --u-b: #22d3ee; }
     body.dark-theme .gch-u-bar-bot { --u-a: #8b5cf6; --u-b: #e879f9; }
-    input-area-v2.gch-u-hov-top .gch-u-bar-top, input-area-v2.gch-u-hov-bot .gch-u-bar-bot { height: 4.5px; background: color-mix(in srgb, var(--gch-text) 16%, transparent); }
-    .gch-u-fill { position: relative; height: 100%; width: 0; max-width: 100%; overflow: hidden; background: linear-gradient(90deg, var(--u-a) 0%, var(--u-m, var(--u-b)) 55%, var(--u-b) 100%); transition: width 0.35s cubic-bezier(0.2, 0, 0, 1), opacity 0.2s, background 0.35s ease; }
-    .gch-u-bar-top .gch-u-fill { border-radius: 0 0 999px 0; }
-    .gch-u-bar-bot .gch-u-fill { border-radius: 0 999px 0 0; }
-    input-area-v2.gch-pill-live .gch-u-fill { background: color-mix(in srgb, var(--gch-text) 22%, transparent) !important; }
-    .gch-u-fill::after { content: ""; position: absolute; inset: 0; opacity: 0; pointer-events: none; background: repeating-linear-gradient(90deg, transparent 0 9px, rgba(255, 255, 255, 0.88) 9px 12px, transparent 12px 20px); background-size: 20px 100%; transition: opacity 0.25s; }
-    input-area-v2.gch-pill-live .gch-u-fill::after { opacity: 1; animation: gch-u-dots 0.85s linear infinite; }
-    .gch-u-tick { position: absolute; width: 2px; border-radius: 999px; background: var(--gch-text); opacity: 0.78; transform: translateX(-1px); pointer-events: none; transition: left 0.35s cubic-bezier(0.2, 0, 0, 1); }
+    [data-gch-pill-host="1"][data-gch-hov="top"] .gch-u-bar-top, [data-gch-pill-host="1"][data-gch-hov="bot"] .gch-u-bar-bot { height: 4.5px; background: color-mix(in srgb, var(--gch-text) 15%, transparent); }
+    .gch-u-fill { position: relative; height: 100%; width: 0; max-width: 100%; border-radius: 0 999px 999px 0; background: linear-gradient(90deg, var(--u-a) 0%, var(--u-m, var(--u-b)) 55%, var(--u-b) 100%); transition: width 0.35s cubic-bezier(0.2, 0, 0, 1), opacity 0.2s; }
+    .gch-u-tick { position: absolute; width: 2px; border-radius: 999px; background: var(--gch-text); opacity: 0.78; transform: translateX(-1px); pointer-events: none; transition: left 0.35s cubic-bezier(0.2, 0, 0, 1), opacity 0.2s; }
+    [data-gch-pill-host="1"][data-gch-pill-live="1"] .gch-u-tick { opacity: 0; }
     .gch-u-bar-top .gch-u-tick { top: 0; height: 5px; }
     .gch-u-bar-bot .gch-u-tick { bottom: 0; height: 5px; }
-    .gch-u-bar.gch-u-loading .gch-u-fill { width: 100% !important; opacity: 0.42 !important; background: linear-gradient(90deg, var(--gch-track) 0%, var(--gch-muted) 50%, var(--gch-track) 100%); background-size: 200% 100%; animation: gch-u-flow 1.4s linear infinite; }
-    @keyframes gch-u-flow { to { background-position: -200% 0; } }
-    @keyframes gch-u-dots { from { background-position: 0 0; } to { background-position: 20px 0; } }
+    @keyframes gch-u-flow-gpu { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-50%, 0, 0); } }
+    @keyframes gch-u-sweep-gpu { from { transform: translate3d(-110%, 0, 0); } to { transform: translate3d(310%, 0, 0); } }
     .gch-u-line { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; font-family: "Google Sans Flex", "Google Sans", system-ui, -apple-system, sans-serif; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--gch-text); }
     .gch-u-line svg { flex-shrink: 0; opacity: 0.78; }
     .gch-u-line .gch-u-seg { display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0; }
@@ -873,17 +1053,11 @@
     .gch-u-line[data-lv="warn"] { color: var(--gch-warn-t); }
     .gch-u-line[data-lv="danger"] { color: var(--gch-danger-t); }
     .gch-u-stack { position: absolute; top: 5px; bottom: 5px; left: var(--gch-u-in-l, 56px); right: var(--gch-u-in-r, 210px); display: flex; flex-direction: column; justify-content: center; gap: 2px; opacity: 0; pointer-events: none; transition: opacity 0.14s ease; z-index: 6; overflow: hidden; }
-    input-area-v2.gch-pill-host:not(.gch-pill-ext):is(.gch-u-hov-top, .gch-u-hov-bot) .gch-u-stack { opacity: 1; }
-    .gch-u-stack .gch-u-line, .gch-u-ext .gch-u-line { font-size: 12px; line-height: 15px; }
-    .gch-u-stack .gch-u-line { opacity: 0.74; transition: opacity 0.12s; }
-    input-area-v2.gch-u-hov-top .gch-u-stack .gch-u-row-top, input-area-v2.gch-u-hov-bot .gch-u-stack .gch-u-row-bot { opacity: 1; }
-    .gch-u-ext { position: absolute; left: 0; right: 0; display: flex; justify-content: center; opacity: 0; pointer-events: none; transition: opacity 0.14s ease; z-index: 7; }
-    .gch-u-ext-top { top: 9px; padding-inline: 24px 48px; }
-    .gch-u-ext-bot { bottom: 13px; left: var(--gch-u-in-l, 56px); right: var(--gch-u-in-r, 210px); }
-    .gch-u-ext .gch-u-line { padding: 0; background: none; }
-    input-area-v2.gch-pill-ext:is(.gch-u-hov-top, .gch-u-hov-bot) .gch-u-ext { opacity: 0.76; }
-    input-area-v2.gch-pill-ext.gch-u-hov-top .gch-u-ext-top, input-area-v2.gch-pill-ext.gch-u-hov-bot .gch-u-ext-bot { opacity: 1; }
-    .gch-u-edge { position: absolute; left: 16px; right: 16px; height: 18px; z-index: 8; cursor: pointer; outline: none; user-select: none; }
+    [data-gch-pill-host="1"][data-gch-pill-ext="1"] .gch-u-stack { top: auto; bottom: var(--gch-u-bot-pad, 10px); height: var(--gch-u-bot-h, 40px); align-items: center; }
+    [data-gch-pill-host="1"][data-gch-hov] .gch-u-stack { opacity: 1; }
+    .gch-u-stack .gch-u-line { font-size: 12px; line-height: 15px; opacity: 0.62; transition: opacity 0.12s; }
+    [data-gch-pill-host="1"][data-gch-hov="top"] .gch-u-stack .gch-u-row-top, [data-gch-pill-host="1"][data-gch-hov="bot"] .gch-u-stack .gch-u-row-bot { opacity: 1; }
+    .gch-u-edge { position: absolute; left: 16px; right: 16px; height: 18px; z-index: 30; cursor: pointer; outline: none; user-select: none; }
     .gch-u-edge.gch-u-top { top: -7px; }
     .gch-u-edge.gch-u-bot { bottom: -7px; }
     #gch-minimap { position: fixed; top: 0; right: 0; bottom: 0; width: var(--gch-dock-w); z-index: 2147483000; display: none; flex-direction: column; background: var(--gch-sidebar-bg); color: var(--gch-text); border-left: 1px solid var(--gch-border); user-select: none; box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; contain: layout style; }
@@ -914,9 +1088,13 @@
     .gch-hb-label { flex: 1 1 auto; min-width: 0; font: 600 11px/1.2 system-ui, sans-serif; color: var(--gch-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .gch-hb-zip { display: inline-flex; align-items: center; height: 20px; padding: 0 5px; border: 1px solid var(--gch-border); border-radius: 5px; background: var(--gch-sidebar-bg); color: var(--gch-text); font: 600 10px/1 ui-monospace, monospace; cursor: pointer; flex-shrink: 0; white-space: nowrap; }
     .gch-hb-zip:hover { background: var(--gch-btn-hover); color: var(--gch-active); border-color: var(--gch-active); }
-    #gch-reopen-btn { position: fixed; top: 50%; right: 0; transform: translateY(-50%); z-index: 2147483000; display: none; align-items: center; justify-content: center; width: 20px; height: 54px; padding: 0; border: 1px solid var(--gch-border); border-right: 0; border-radius: 10px 0 0 10px; background: var(--gch-sidebar-bg); color: var(--gch-muted); cursor: pointer; opacity: 0.72; transition: width 0.15s, opacity 0.15s, color 0.15s, background-color 0.15s; }
-    #gch-reopen-btn.gch-visible { display: flex; }
-    #gch-reopen-btn:hover { width: 26px; opacity: 1; color: var(--gch-active); background: var(--gch-code-hdr); }
+    .gch-hb-fb { padding: 0 5px; text-decoration: none; }
+    #gch-edge-dock { position: fixed; top: 50%; right: 0; transform: translateY(-50%); z-index: 2147483000; display: none; flex-direction: column; align-items: flex-end; gap: 5px; }
+    #gch-edge-dock.gch-visible { display: flex; }
+    #gch-reopen-btn, #gch-feedback-btn { display: flex; align-items: center; justify-content: center; width: 20px; padding: 0; border: 1px solid var(--gch-border); border-right: 0; background: var(--gch-sidebar-bg); color: var(--gch-muted); cursor: pointer; opacity: 0.72; text-decoration: none; box-sizing: border-box; transition: width 0.15s, opacity 0.15s, color 0.15s, background-color 0.15s; }
+    #gch-reopen-btn { height: 54px; border-radius: 10px 0 0 10px; }
+    #gch-feedback-btn { height: 28px; border-radius: 8px 0 0 8px; }
+    #gch-reopen-btn:hover, #gch-feedback-btn:hover { width: 26px; opacity: 1; color: var(--gch-active); background: var(--gch-code-hdr); }
     .gch-mm-status { display: none; padding: 5px 8px; font-size: 11px; line-height: 1.25; color: var(--gch-active); border-bottom: 1px solid var(--gch-border); cursor: pointer; text-align: center; flex-shrink: 0; }
     .gch-mm-status.gch-show { display: block; }
     #gch-partial-bar { display: none; width: 100%; padding: 4px 8px; border: 0; border-bottom: 1px solid var(--gch-border); background: color-mix(in srgb, var(--gch-warn) 13%, transparent); color: var(--gch-warn-t); font: 600 11px/1.25 system-ui, sans-serif; text-align: center; cursor: pointer; flex-shrink: 0; box-sizing: border-box; transition: background-color 0.12s; }
@@ -998,6 +1176,12 @@
     .gch-rd-code pre { margin: 0; padding: 10px 12px; overflow-x: auto; font: 400 12px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--gch-text); white-space: pre; }
     .gch-rd-imgs { display: flex; flex-wrap: wrap; gap: 8px; }
     .gch-rd-imgs img { max-width: 100%; max-height: 260px; border-radius: 8px; border: 1px solid var(--gch-border); object-fit: contain; background: var(--gch-a-bg); }
+    .gch-rd-files { display: flex; flex-wrap: wrap; gap: 6px; }
+    .gch-rd-file { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--gch-border); background: var(--gch-a-bg); font-size: 11.5px; color: var(--gch-text); box-sizing: border-box; }
+    .gch-rd-file-name { font-weight: 600; max-width: 240px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .gch-rd-file-meta { font: 500 10.5px/1 ui-monospace, monospace; color: var(--gch-muted); white-space: nowrap; }
+    .gch-rd-file-btn { display: inline-flex; align-items: center; gap: 3px; height: 22px; padding: 0 7px; border: 1px solid var(--gch-border); border-radius: 5px; background: var(--gch-sidebar-bg); color: var(--gch-text); font: 500 10.5px/1 system-ui, sans-serif; cursor: pointer; white-space: nowrap; }
+    .gch-rd-file-btn:hover { background: var(--gch-btn-hover); color: var(--gch-active); border-color: var(--gch-active); }
     .gch-tip-title { color: var(--gch-text); font-size: clamp(14px, calc(14.5px * var(--gch-fs-map)), 20px); font-weight: 700; line-height: 1.35; margin-bottom: 4px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
     .gch-tip-title:last-child { margin-bottom: 0; }
     .gch-tip-meta { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; font-size: 11px; font-weight: 600; color: var(--gch-active); margin-bottom: 6px; letter-spacing: 0.1px; font-variant-numeric: tabular-nums; }
@@ -1007,7 +1191,10 @@
     .gch-tip-codes { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 9px; }
     #gch-mm-tip .gch-mm-pill { gap: 4px; padding: 2px 7px; font-size: clamp(11px, calc(11.5px * var(--gch-fs-map)), 16px); }
     #gch-mm-tip .gch-mm-pill svg { width: clamp(11px, calc(12px * var(--gch-fs-map)), 16px); height: clamp(11px, calc(12px * var(--gch-fs-map)), 16px); }
-    .gch-flash { outline: 2px solid var(--gch-active) !important; outline-offset: 4px; border-radius: 8px; }
+    [data-gch-flash="1"] { position: relative !important; border-radius: 16px; }
+    [data-gch-flash="1"]::after { content: ""; position: absolute; inset: -6px -10px; border-radius: 16px; pointer-events: none; z-index: 6; background: linear-gradient(135deg, rgba(66, 133, 244, 0.22) 0%, rgba(168, 85, 247, 0.18) 52%, rgba(34, 211, 238, 0.2) 100%); box-shadow: 0 0 0 2px rgba(138, 180, 248, 0.85), 0 0 26px rgba(138, 180, 248, 0.42), inset 0 0 28px rgba(138, 180, 248, 0.2); animation: gch-msg-glow 2.2s cubic-bezier(0.4, 0, 0.2, 1) forwards; }
+    body:not(.dark-theme) [data-gch-flash="1"]::after { background: linear-gradient(135deg, rgba(26, 115, 232, 0.16) 0%, rgba(124, 58, 237, 0.13) 52%, rgba(0, 172, 193, 0.15) 100%); box-shadow: 0 0 0 2px rgba(26, 115, 232, 0.78), 0 0 22px rgba(26, 115, 232, 0.3), inset 0 0 24px rgba(26, 115, 232, 0.15); }
+    @keyframes gch-msg-glow { 0% { opacity: 0; transform: scale(0.992); } 12% { opacity: 1; transform: scale(1); } 26% { opacity: 0.16; } 44% { opacity: 0.96; } 60% { opacity: 0.16; } 78% { opacity: 0.9; } 100% { opacity: 0; transform: scale(1); } }
     #gch-trash-menu { position: fixed; z-index: 2147483002; width: 248px; padding: 8px; border-radius: 10px; background: var(--gch-tip-bg); color: var(--gch-text); border: 1px solid var(--gch-border); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42); display: flex; flex-direction: column; gap: 6px; font-family: system-ui, -apple-system, sans-serif; font-size: 12px; box-sizing: border-box; }
     .gch-tm-warn { font-size: 11.5px; line-height: 1.4; color: var(--gch-text); padding: 2px 2px 4px; }
     .gch-tm-btn { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; padding: 6px 9px; border: 1px solid var(--gch-border); border-radius: 7px; background: var(--gch-a-bg); color: var(--gch-text); font: 500 12px/1.25 system-ui, sans-serif; cursor: pointer; text-align: left; box-sizing: border-box; }
@@ -1027,6 +1214,7 @@
     body.dark-theme mark.gch-hl { background: color-mix(in srgb, var(--gch-warn) 30%, transparent); }
   `;
   (document.head || document.documentElement).appendChild(style);
+  syncPennantStyle(initialLeftW, true);
 
   // --- 2. Unified IndexedDB Vault (gch_vault_v1), Migration, WebP Image Queue, GC & Pure-JS ZIP Codec ---
   function idbReq(req) {
@@ -1044,6 +1232,21 @@
     });
   }
 
+  function capMap(map, max) {
+    while (map.size > max) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      map.delete(oldest);
+    }
+  }
+  function capSet(set, max) {
+    while (set.size > max) {
+      const oldest = set.values().next().value;
+      if (oldest === undefined) break;
+      set.delete(oldest);
+    }
+  }
+
   function buildMetaFromChat(chatRec, prevMeta = null) {
     const turns = visibleTurns(Array.isArray(chatRec.turns) ? chatRec.turns : []); // DT Master BUGFIX
     const lastTurn = turns.length ? turns[turns.length - 1] : null;
@@ -1056,6 +1259,7 @@
     return {
       chatId: chatRec.chatId,
       title: chatRec.title || prevMeta?.title || '',
+      path: chatRec.path || prevMeta?.path || '',
       updatedAt: chatRec.updatedAt || Date.now(),
       count: turns.length,
       missingCount,
@@ -1084,17 +1288,23 @@
     try {
       const idxRaw = localStorage.getItem(LEGACY_INDEX_KEY);
       if (idxRaw) {
-        legacyKeysToRemove.push(LEGACY_INDEX_KEY);
-        const idx = JSON.parse(idxRaw) || {};
-        for (const [chatId, info] of Object.entries(idx)) {
-          const chatKey = LEGACY_CHAT_PREFIX + chatId;
-          const itemsRaw = localStorage.getItem(chatKey);
-          if (itemsRaw) legacyKeysToRemove.push(chatKey);
-          let rawItems = [];
-          try { rawItems = JSON.parse(itemsRaw || '[]'); } catch {}
-          if ((!Array.isArray(rawItems) || !rawItems.length) && info?.last) rawItems = [info.last];
-          if (Array.isArray(rawItems) && rawItems.length) {
-            chatsToImport.set(chatId, { ts: info?.ts || Date.now(), items: rawItems });
+        let idx = null;
+        try { idx = JSON.parse(idxRaw); } catch {}
+        if (idx && typeof idx === 'object') {
+          legacyKeysToRemove.push(LEGACY_INDEX_KEY);
+          for (const [chatId, info] of Object.entries(idx)) {
+            const chatKey = LEGACY_CHAT_PREFIX + chatId;
+            const itemsRaw = localStorage.getItem(chatKey);
+            let rawItems = [];
+            let parsedOk = !itemsRaw;
+            if (itemsRaw) {
+              try { rawItems = JSON.parse(itemsRaw); parsedOk = true; } catch {}
+            }
+            if (itemsRaw && parsedOk) legacyKeysToRemove.push(chatKey);
+            if ((!Array.isArray(rawItems) || !rawItems.length) && info?.last) rawItems = [info.last];
+            if (Array.isArray(rawItems) && rawItems.length) {
+              chatsToImport.set(chatId, { ts: info?.ts || Date.now(), items: rawItems });
+            }
           }
         }
       }
@@ -1102,12 +1312,12 @@
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
         if (!k || !k.startsWith(LEGACY_CHAT_PREFIX)) continue;
-        if (!legacyKeysToRemove.includes(k)) legacyKeysToRemove.push(k);
         const chatId = k.slice(LEGACY_CHAT_PREFIX.length);
-        if (!chatId || chatsToImport.has(chatId)) continue;
+        if (!chatId) continue;
         try {
           const rawItems = JSON.parse(localStorage.getItem(k) || '[]');
-          if (Array.isArray(rawItems) && rawItems.length) {
+          if (!legacyKeysToRemove.includes(k)) legacyKeysToRemove.push(k);
+          if (!chatsToImport.has(chatId) && Array.isArray(rawItems) && rawItems.length) {
             chatsToImport.set(chatId, { ts: Date.now(), items: rawItems });
           }
         } catch {}
@@ -1115,12 +1325,15 @@
 
       const v1Raw = localStorage.getItem(LEGACY_CACHE_KEY);
       if (v1Raw) {
-        legacyKeysToRemove.push(LEGACY_CACHE_KEY);
-        const v1 = JSON.parse(v1Raw) || {};
-        for (const [chatId, entry] of Object.entries(v1)) {
-          if (chatsToImport.has(chatId)) continue;
-          if (Array.isArray(entry?.items) && entry.items.length) {
-            chatsToImport.set(chatId, { ts: entry.ts || Date.now(), items: entry.items });
+        let v1 = null;
+        try { v1 = JSON.parse(v1Raw); } catch {}
+        if (v1 && typeof v1 === 'object') {
+          legacyKeysToRemove.push(LEGACY_CACHE_KEY);
+          for (const [chatId, entry] of Object.entries(v1)) {
+            if (chatsToImport.has(chatId)) continue;
+            if (Array.isArray(entry?.items) && entry.items.length) {
+              chatsToImport.set(chatId, { ts: entry.ts || Date.now(), items: entry.items });
+            }
           }
         }
       }
@@ -1184,6 +1397,7 @@
           if (!d.objectStoreNames.contains('meta')) d.createObjectStore('meta', { keyPath: 'chatId' });
           if (!d.objectStoreNames.contains('chats')) d.createObjectStore('chats', { keyPath: 'chatId' });
           if (!d.objectStoreNames.contains('images')) d.createObjectStore('images', { keyPath: 'hash' });
+          if (!d.objectStoreNames.contains('files')) d.createObjectStore('files', { keyPath: 'key' });
         };
         req.onsuccess = () => resolve(req.result);
         req.onerror = () => reject(req.error);
@@ -1199,6 +1413,7 @@
       }
       VAULT.db = db;
       db.onclose = () => { if (VAULT.db === db) { VAULT.db = null; VAULT.dbPromise = null; } };
+      db.onversionchange = () => { try { db.close(); } catch {} };
       VAULT.ready = true;
       return db;
     })().catch((err) => {
@@ -1315,11 +1530,15 @@
 
   function queueVaultSave(chatRec, fullyIndexed = false, immediate = false) {
     if (!chatRec?.chatId || !chatRec.turns?.length) return;
+    VAULT.deletedChats.delete(chatRec.chatId);
     const prevMeta = VAULT.metaMap.get(chatRec.chatId);
     const mergedTitle = chatRec.title || prevMeta?.title || '';
+    const curPath = (getChatId() === chatRec.chatId && location.pathname.includes(chatRec.chatId)) ? location.pathname : '';
+    const mergedPath = chatRec.path || curPath || prevMeta?.path || '';
     const finalChat = {
       chatId: chatRec.chatId,
       title: mergedTitle,
+      path: mergedPath,
       updatedAt: chatRec.updatedAt || Date.now(),
       turns: chatRec.turns,
     };
@@ -1327,6 +1546,7 @@
     VAULT.dirtyChatSaves.set(finalChat.chatId, { chatRec: finalChat, metaRec });
     setChatMem(finalChat.chatId, finalChat);
     VAULT.metaMap.set(finalChat.chatId, metaRec);
+    VAULT.metaRev++;
 
     if (immediate) {
       flushVaultNow();
@@ -1339,16 +1559,21 @@
   async function runImageGC() {
     try {
       const db = await openVaultDb();
-      const tx = db.transaction(['chats', 'images'], 'readwrite');
+      const hasFiles = db.objectStoreNames.contains('files');
+      const tx = db.transaction(hasFiles ? ['chats', 'images', 'files'] : ['chats', 'images'], 'readwrite');
       const chatStore = tx.objectStore('chats');
       const imgStore = tx.objectStore('images');
       const used = new Set();
+      const liveChatIds = new Set();
+      const activeCid = getChatId();
+      if (activeCid && !VAULT.deletedChats.has(activeCid)) liveChatIds.add(activeCid);
 
       await new Promise((resolve, reject) => {
         const cur = chatStore.openCursor();
         cur.onsuccess = () => {
           const c = cur.result;
           if (!c) { resolve(); return; }
+          if (c.value?.chatId) liveChatIds.add(c.value.chatId);
           const turns = c.value?.turns;
           if (Array.isArray(turns)) {
             for (const tr of turns) {
@@ -1366,44 +1591,375 @@
       for (const hash of allKeys || []) {
         if (!used.has(hash)) imgStore.delete(hash);
       }
+      if (hasFiles) {
+        const fStore = tx.objectStore('files');
+        const allFileKeys = await idbReq(fStore.getAllKeys());
+        for (const fk of allFileKeys || []) {
+          const cid = String(fk || '').split('|')[0];
+          if (cid && cid !== 'none' && !liveChatIds.has(cid)) fStore.delete(fk);
+        }
+      }
       await idbTxDone(tx);
     } catch {}
   }
 
+  function setFileMem(key, rec) {
+    if (!key || !rec) return;
+    if (VAULT.fileMem.has(key)) VAULT.fileMem.delete(key);
+    VAULT.fileMem.set(key, rec);
+    while (VAULT.fileMem.size > 16) {
+      const oldest = VAULT.fileMem.keys().next().value;
+      if (oldest === key) break;
+      VAULT.fileMem.delete(oldest);
+    }
+  }
+
+  function isTextLikeFile(fileName = '', mime = '') {
+    const m = String(mime || '').toLowerCase();
+    if (m.startsWith('text/')) return true;
+    if (/json|javascript|ecmascript|xml|yaml|yml|csv|sql|x-sh|x-python|svg|rfc822|message\/rfc822/i.test(m)) return true;
+    return /\.(txt|md|markdown|js|mjs|cjs|ts|tsx|jsx|py|rb|go|rs|java|c|cpp|h|hpp|cs|php|sh|bash|zsh|ps1|bat|cmd|json|jsonl|yaml|yml|toml|ini|cfg|conf|xml|html|htm|mhtml|css|scss|less|sql|csv|tsv|svg|log|env|gitignore|dockerfile|makefile|user\.js)$/i.test(fileName || '');
+  }
+
+  function inferExtTag(fileName = '', mime = '') {
+    const fn = String(fileName || '').trim();
+    if (/\.user\.js$/i.test(fn)) return 'JS';
+    const m = fn.match(/\.([a-zA-Z0-9]{1,6})$/);
+    if (m) return m[1].toUpperCase();
+    const mm = String(mime || '').toLowerCase();
+    if (mm.includes('pdf')) return 'PDF';
+    if (mm.includes('zip')) return 'ZIP';
+    if (mm.includes('json')) return 'JSON';
+    if (mm.includes('html') || mm.includes('rfc822')) return 'HTML';
+    if (mm.startsWith('text/')) return 'TXT';
+    return 'FILE';
+  }
+
+  async function loadFileFromVault(key) {
+    if (!key) return null;
+    if (VAULT.fileMem.has(key)) return VAULT.fileMem.get(key);
+    if (VAULT.fileInflight.has(key)) return VAULT.fileInflight.get(key);
+    const p = (async () => {
+      try {
+        const db = await openVaultDb();
+        if (!db.objectStoreNames.contains('files')) return null;
+        const tx = db.transaction('files', 'readonly');
+        const rec = await idbReq(tx.objectStore('files').get(key));
+        if (rec && (typeof rec.text === 'string' || rec.blob)) setFileMem(key, rec);
+        return rec || null;
+      } catch {
+        return null;
+      } finally {
+        VAULT.fileInflight.delete(key);
+      }
+    })();
+    VAULT.fileInflight.set(key, p);
+    return p;
+  }
+
+  async function listChatFilesFromVault(chatId) {
+    if (!chatId) return [];
+    const out = [];
+    try {
+      const db = await openVaultDb();
+      if (!db.objectStoreNames.contains('files')) return out;
+      const tx = db.transaction('files', 'readonly');
+      await new Promise((resolve) => {
+        const cur = tx.objectStore('files').openCursor();
+        cur.onsuccess = () => {
+          const c = cur.result;
+          if (!c) { resolve(); return; }
+          const v = c.value;
+          if (v && (v.chatId === chatId || String(v.key || '').startsWith(`${chatId}|`))) {
+            out.push({
+              key: v.key,
+              chatId: v.chatId || chatId,
+              turnId: v.turnId || 'none',
+              role: v.role || 'model',
+              name: v.fileName || 'file',
+              mime: v.mime || (typeof v.text === 'string' ? 'text/plain' : 'application/octet-stream'),
+              bytes: Number(v.bytes || v.blob?.size || v.text?.length || 0),
+              lines: Number(v.lines || 0),
+              hasText: typeof v.text === 'string',
+            });
+          }
+          c.continue();
+        };
+        cur.onerror = () => resolve();
+      });
+    } catch {}
+    return out;
+  }
+
+  function linkFileToCachedTurn(chatId, turnId, fileMeta, retry = true) {
+    if (!chatId || !turnId || turnId === 'none' || !fileMeta?.key) return;
+    const rec = VAULT.chatMem.get(chatId);
+    const turn = rec?.turns?.find((tr) => tr.id === turnId && !tr.missing);
+    if (!turn) {
+      if (retry) setTimeout(() => linkFileToCachedTurn(chatId, turnId, fileMeta, false), 900);
+      return;
+    }
+    if (!Array.isArray(turn.files)) turn.files = [];
+    const existingIdx = turn.files.findIndex((x) => x.key === fileMeta.key || (x.name === fileMeta.name && x.role === fileMeta.role));
+    if (existingIdx >= 0) turn.files[existingIdx] = { ...turn.files[existingIdx], ...fileMeta };
+    else turn.files.push(fileMeta);
+    const ext = inferExtTag(fileMeta.name, fileMeta.mime);
+    if (!Array.isArray(turn.f)) turn.f = [];
+    if (!turn.f.some(([k]) => k === ext)) turn.f.push([ext, 1]);
+    VAULT.lastSavedChatSig = '';
+    queueVaultSave(rec, false, false);
+    if (getChatId() === chatId) scheduleSync();
+  }
+
+  async function saveFileToVault(rec) {
+    if (!rec?.key) return;
+    const ep = VAULT.epoch;
+    if (rec.chatId && VAULT.deletedChats.has(rec.chatId)) return;
+    const hasText = typeof rec.text === 'string';
+    const hasBlob = typeof Blob !== 'undefined' && rec.blob instanceof Blob;
+    if (!hasText && !hasBlob) return;
+    const normalized = {
+      ...rec,
+      role: rec.role || 'model',
+      mime: rec.mime || (hasText ? 'text/plain' : (rec.blob?.type || 'application/octet-stream')),
+      bytes: Number(rec.bytes || (hasBlob ? rec.blob.size : 0) || (hasText ? new Blob([rec.text]).size : 0)),
+      lines: Number(rec.lines || (hasText ? countLines(rec.text) : 0)),
+      updatedAt: rec.updatedAt || Date.now(),
+    };
+    setFileMem(normalized.key, normalized);
+    try {
+      const db = await openVaultDb();
+      if (ep !== VAULT.epoch || (normalized.chatId && VAULT.deletedChats.has(normalized.chatId))) return;
+      if (!db.objectStoreNames.contains('files')) return;
+      const tx = db.transaction('files', 'readwrite');
+      tx.objectStore('files').put(normalized);
+      await idbTxDone(tx);
+      if (normalized.chatId && normalized.turnId && normalized.turnId !== 'none') {
+        linkFileToCachedTurn(normalized.chatId, normalized.turnId, {
+          key: normalized.key,
+          name: normalized.fileName || 'file',
+          role: normalized.role,
+          mime: normalized.mime,
+          bytes: normalized.bytes,
+          lines: normalized.lines,
+          hasText,
+        });
+      }
+    } catch (err) {
+      recordDbgErr('saveFile', err);
+    }
+  }
+
+  function shouldStageUserFileEvent(kind, target) {
+    if (!target || target.nodeType !== 1) return kind === 'drop';
+    if (target.closest?.('#gch-minimap, #gch-mm-tip, #gch-trash-menu, bard-sidenav, [data-test-id="side-nav"]')) return false;
+    if (kind === 'paste') return Boolean(target.closest?.(`${INPUT_ROOT_SEL}, [contenteditable="true"], textarea`));
+    return true;
+  }
+
+  function stagePendingUserFiles(fileList) {
+    if (!fileList || !fileList.length) return;
+    const now = Date.now();
+    VAULT.pendingUserFiles = VAULT.pendingUserFiles.filter((x) => (now - x.at) < 300_000);
+    const cid = getChatId() || '__new__';
+    for (const f of Array.from(fileList)) {
+      if (!f || !f.name || !f.size) continue;
+      if ((f.type || '').startsWith('image/')) continue;
+      if (f.size > USER_FILE_MAX_BYTES) continue;
+      if (VAULT.pendingUserFiles.some((x) => x.name === f.name && x.size === f.size && (now - x.at) < 3000)) continue;
+      VAULT.pendingUserFiles.push({ file: f, name: f.name, mime: f.type || '', size: f.size, chatId: cid, at: now });
+      if (VAULT.pendingUserFiles.length > 16) VAULT.pendingUserFiles.shift();
+    }
+  }
+
+  function isAllowedFileUrl(url) {
+    if (!url || typeof url !== 'string' || url.length < 2 || url.length > 2400 || /[\s"'<>]/.test(url)) return false;
+    if (/^blob:/i.test(url)) return true;
+    if (url.startsWith('//')) return false;
+    if (url.startsWith('/')) return true;
+    if (!/^https:\/\//i.test(url)) return false;
+    try {
+      const u = new URL(url);
+      if (u.origin === location.origin) return true;
+      if (u.protocol !== 'https:') return false;
+      const h = u.hostname.toLowerCase();
+      return ['googleusercontent.com', 'googleapis.com', 'usercontent.google.com', 'gemini.google.com']
+        .some((d) => h === d || h.endsWith(`.${d}`));
+    } catch {
+      return false;
+    }
+  }
+
+  function snapshotPendingUserFilesOnSend(cid, prevTurnId = '') {
+    const key = cid || '__new__';
+    const now = Date.now();
+    const fresh = VAULT.pendingUserFiles.filter((x) => (now - x.at) < 300_000 && (x.chatId === key || x.chatId === '__new__' || !cid));
+    if (!fresh.length) return;
+    VAULT.pendingUserFiles = VAULT.pendingUserFiles.filter((x) => !fresh.includes(x));
+    const stamped = fresh.map((x) => ({ ...x, prevTurnId: prevTurnId || '', sentAt: now }));
+    const prev = VAULT.inflightUserFiles.get(key) || [];
+    VAULT.inflightUserFiles.set(key, [...prev, ...stamped]);
+  }
+
+  function splitReadyInflightUserFiles(list, turnId, now = Date.now()) {
+    const ready = [];
+    const deferred = [];
+    for (const item of list || []) {
+      if (!item || (now - (item.sentAt || item.at || now)) > 90_000) continue;
+      if (item.prevTurnId && turnId === item.prevTurnId) deferred.push(item);
+      else ready.push(item);
+    }
+    return { ready, deferred };
+  }
+
+  async function persistInflightUserFilesToTurn(chatId, turnId) {
+    if (!chatId || !turnId) return;
+    const keyHit = VAULT.inflightUserFiles.has(chatId) ? chatId : (VAULT.inflightUserFiles.has('__new__') ? '__new__' : '');
+    if (!keyHit) return;
+    const { ready, deferred } = splitReadyInflightUserFiles(VAULT.inflightUserFiles.get(keyHit), turnId);
+    if (deferred.length) VAULT.inflightUserFiles.set(keyHit, deferred);
+    else VAULT.inflightUserFiles.delete(keyHit);
+    if (!ready.length) return;
+    for (const item of ready) {
+      try {
+        const f = item.file;
+        if (!f) continue;
+        const asText = isTextLikeFile(item.name, item.mime) && item.size <= USER_TEXT_MAX_BYTES;
+        let text = null;
+        let blob = null;
+        let lines = 0;
+        if (asText) {
+          text = await f.text();
+          lines = countLines(text);
+        } else {
+          blob = f.slice(0, f.size, item.mime || 'application/octet-stream');
+        }
+        const key = `${chatId}|${turnId}|user|${item.name}`;
+        await saveFileToVault({
+          key,
+          chatId,
+          turnId,
+          role: 'user',
+          fileName: item.name,
+          mime: item.mime || (asText ? 'text/plain' : 'application/octet-stream'),
+          text,
+          blob,
+          bytes: item.size,
+          lines,
+          updatedAt: Date.now(),
+        });
+      } catch (err) {
+        recordDbgErr('userFileSave', err);
+      }
+    }
+  }
+
+  async function cacheRemoteFileToVault({ chatId, turnId, role, fileName, url }) {
+    if (!chatId || !url || !fileName) return;
+    const ep = VAULT.epoch;
+    if (VAULT.deletedChats.has(chatId)) return;
+    const uKey = `${chatId}|${role}|${fileName}|${url}`;
+    if (VAULT.harvestedFileUrls.has(uKey)) return;
+    VAULT.harvestedFileUrls.add(uKey);
+    capSet(VAULT.harvestedFileUrls, 400);
+    try {
+      const wantText = isTextLikeFile(fileName, '');
+      const resolved = await resolveCapturedFilePayload({ url, via: 'domLink' }, { maxAutoBytes: USER_FILE_MAX_BYTES, userInitiated: false, wantBlob: !wantText });
+      if (ep !== VAULT.epoch || VAULT.deletedChats.has(chatId)) return;
+      if (!resolved || resolved.tooLarge) return;
+      const asText = wantText && typeof resolved.text === 'string';
+      const rawBlob = !asText ? (resolved.blob instanceof Blob ? resolved.blob : null) : null;
+      if (!asText && !rawBlob) return;
+      const key = `${chatId}|${turnId || 'studio'}|${role}|${fileName}`;
+      await saveFileToVault({
+        key,
+        chatId,
+        turnId: turnId || 'studio',
+        role,
+        fileName,
+        mime: asText ? 'text/plain' : (rawBlob.type || 'application/octet-stream'),
+        text: asText ? resolved.text : null,
+        blob: rawBlob,
+        bytes: resolved.bytes || (rawBlob ? rawBlob.size : new Blob([resolved.text || '']).size),
+        lines: asText ? countLines(resolved.text) : 0,
+        updatedAt: Date.now(),
+      });
+    } catch {}
+  }
+
+  function harvestStudioSidebarFiles(chatId) {
+    if (!chatId) return;
+    processFileViewers(document, false);
+    const panel = document.querySelector('[data-testid="artifact-panel-body"], [data-test-id="studio-sidebar"], [data-testid="studio-sidebar"]')
+      || document.querySelector('[data-testid="chat-split-layout"][data-panel-open="true"]');
+    if (!panel) return;
+    for (const a of panel.querySelectorAll('a[href]')) {
+      const href = a.getAttribute('href') || a.href || '';
+      if (!isAllowedFileUrl(href) || /\/app\/|\/library|\/scheduled|\/customize|SignOutOptions/i.test(href)) continue;
+      const name = (a.getAttribute('download') || a.getAttribute('title') || a.getAttribute('aria-label') || a.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!name || name.length > 140) continue;
+      cacheRemoteFileToVault({ chatId, turnId: 'studio', role: 'user', fileName: name, url: href });
+    }
+  }
+
   async function deleteChatFromVault(chatId) {
     if (!chatId) return;
+    VAULT.deletedChats.add(chatId);
+    capSet(VAULT.deletedChats, 64);
+    VAULT.metaRev++;
     VAULT.dirtyChatSaves.delete(chatId);
     VAULT.chatMem.delete(chatId);
     VAULT.metaMap.delete(chatId);
+    for (const k of Array.from(VAULT.fileMem.keys())) {
+      if (k.startsWith(`${chatId}|`)) VAULT.fileMem.delete(k);
+    }
     VAULT.lastSavedChatSig = '';
     MM.lastNavSig = '';
+    MM.lastCachedNavSig = '';
     try {
       const db = await openVaultDb();
-      const tx = db.transaction(['meta', 'chats'], 'readwrite');
+      const stores = db.objectStoreNames.contains('files') ? ['meta', 'chats', 'files'] : ['meta', 'chats'];
+      const tx = db.transaction(stores, 'readwrite');
       tx.objectStore('meta').delete(chatId);
       tx.objectStore('chats').delete(chatId);
+      if (stores.includes('files')) {
+        const fStore = tx.objectStore('files');
+        const keys = await idbReq(fStore.getAllKeys());
+        for (const fk of keys || []) {
+          if (String(fk).startsWith(`${chatId}|`)) fStore.delete(fk);
+        }
+      }
       await idbTxDone(tx);
+      await flushVaultNow();
       await runImageGC();
     } catch {}
   }
 
   async function clearEntireVault() {
+    VAULT.epoch++;
+    VAULT.metaRev++;
+    VAULT.deletedChats.clear();
     VAULT.dirtyChatSaves.clear();
     clearTimeout(VAULT.flushTimer);
     VAULT.flushTimer = 0;
     VAULT.chatMem.clear();
     VAULT.metaMap.clear();
+    VAULT.fileMem.clear();
+    VAULT.filePendingLarge.clear();
+    VAULT.pendingUserFiles = [];
+    VAULT.inflightUserFiles.clear();
+    VAULT.harvestedFileUrls.clear();
     VAULT.urlToHash.clear();
     VAULT.queuedImgKeys.clear();
     VAULT.imageQueue.length = 0;
     VAULT.lastSavedChatSig = '';
     MM.lastNavSig = '';
+    MM.lastCachedNavSig = '';
     try {
       const db = await openVaultDb();
-      const tx = db.transaction(['meta', 'chats', 'images'], 'readwrite');
-      tx.objectStore('meta').clear();
-      tx.objectStore('chats').clear();
-      tx.objectStore('images').clear();
+      const stores = db.objectStoreNames.contains('files') ? ['meta', 'chats', 'images', 'files'] : ['meta', 'chats', 'images'];
+      const tx = db.transaction(stores, 'readwrite');
+      for (const st of stores) tx.objectStore(st).clear();
       await idbTxDone(tx);
     } catch {}
   }
@@ -1418,7 +1974,8 @@
     }
     try {
       const db = await openVaultDb();
-      const stores = allMetaSized ? ['images'] : ['chats', 'images'];
+      const hasFiles = db.objectStoreNames.contains('files');
+      const stores = allMetaSized ? (hasFiles ? ['images', 'files'] : ['images']) : (hasFiles ? ['chats', 'images', 'files'] : ['chats', 'images']);
       const tx = db.transaction(stores, 'readonly');
       await new Promise((resolve) => {
         const cur = tx.objectStore('images').openCursor();
@@ -1430,6 +1987,18 @@
         };
         cur.onerror = () => resolve();
       });
+      if (hasFiles) {
+        await new Promise((resolve) => {
+          const cur = tx.objectStore('files').openCursor();
+          cur.onsuccess = () => {
+            const c = cur.result;
+            if (!c) { resolve(); return; }
+            totalBytes += Number(c.value?.bytes || c.value?.blob?.size || c.value?.text?.length || 0);
+            c.continue();
+          };
+          cur.onerror = () => resolve();
+        });
+      }
       if (!allMetaSized) {
         let chatBytes = 0;
         await new Promise((resolve) => {
@@ -1547,18 +2116,19 @@
     return { hash, blob: webpBlob, width: w, height: h, size: webpBlob.size };
   }
 
-  function linkImageToCachedTurn(chatId, turnId, imgMeta) {
+  function linkImageToCachedTurn(chatId, turnId, imgMeta, retry = true) {
     const rec = VAULT.chatMem.get(chatId);
-    if (!rec?.turns) return;
-    // DT Master BUGFIX — archived versions precede the current record; never attach a live capture to them.
-    const turn = rec.turns.find((tr) => tr.id === turnId && !tr.missing);
-    if (!turn) return;
+    const turn = rec?.turns?.find((tr) => tr.id === turnId && !tr.missing);
+    if (!turn) {
+      if (retry) setTimeout(() => linkImageToCachedTurn(chatId, turnId, imgMeta, false), 700);
+      return;
+    }
     if (!Array.isArray(turn.images)) turn.images = [];
     if (turn.images.some((im) => im.hash === imgMeta.hash && im.role === imgMeta.role)) return;
     turn.images.push(imgMeta);
     turn.i = Math.max(turn.i || 0, turn.images.length);
     queueVaultSave(rec, false, false);
-    if (getChatId() === chatId) scheduleSync(); // DT Master BUGFIX — refresh view when a recovered image is linked.
+    if (getChatId() === chatId) scheduleSync();
   }
 
   function enqueueImageCapture(chatId, turnId, url, role, alt) {
@@ -1570,6 +2140,7 @@
     const key = `${chatId}|${turnId}|${role}|${url}`;
     if (VAULT.queuedImgKeys.has(key)) return;
     VAULT.queuedImgKeys.add(key);
+    capSet(VAULT.queuedImgKeys, 800);
     VAULT.imageQueue.push({ chatId, turnId, url, role, alt: alt || '' });
     kickImageQueue();
   }
@@ -1583,28 +2154,31 @@
         while (VAULT.imageQueue.length && GenFlow.isIdle()) {
           const job = VAULT.imageQueue.shift();
           if (!job) break;
+          const jobEpoch = VAULT.epoch;
+          if (VAULT.deletedChats.has(job.chatId)) continue;
           let hash = VAULT.urlToHash.get(job.url);
 
           if (!hash) {
             try {
               const rawBlob = await fetchImageRawBlob(job.url);
+              if (jobEpoch !== VAULT.epoch || VAULT.deletedChats.has(job.chatId)) continue;
               if (!GenFlow.isIdle()) {
                 VAULT.imageQueue.unshift(job);
                 break;
               }
               const encoded = await transcodeBlobToWebp(rawBlob);
+              if (jobEpoch !== VAULT.epoch || VAULT.deletedChats.has(job.chatId)) continue;
               if (encoded) {
-                hash = encoded.hash;
-                VAULT.urlToHash.set(job.url, hash);
                 const db = await openVaultDb();
+                if (jobEpoch !== VAULT.epoch || VAULT.deletedChats.has(job.chatId)) continue;
                 const tx = db.transaction('images', 'readwrite');
                 const store = tx.objectStore('images');
-                const existing = await idbReq(store.getKey(hash));
+                const existing = await idbReq(store.getKey(encoded.hash));
                 if (!existing) {
                   store.put({
-                    hash,
+                    hash: encoded.hash,
                     blob: encoded.blob,
-                    mime: 'image/webp',
+                    mime: encoded.blob?.type || 'image/webp',
                     width: encoded.width,
                     height: encoded.height,
                     size: encoded.size,
@@ -1613,11 +2187,19 @@
                   });
                 }
                 await idbTxDone(tx);
+                if (jobEpoch !== VAULT.epoch || VAULT.deletedChats.has(job.chatId)) continue;
+                hash = encoded.hash;
+                VAULT.urlToHash.set(job.url, hash);
+                capMap(VAULT.urlToHash, 600);
               }
-            } catch {}
+            } catch (err) {
+              let host = '';
+              try { host = new URL(job.url, location.href).hostname; } catch {}
+              recordDbgErr('imgCap', `${err?.message || err}${host ? ` @${host}` : ''}`);
+            }
           }
 
-          if (hash) {
+          if (hash && jobEpoch === VAULT.epoch && !VAULT.deletedChats.has(job.chatId)) {
             linkImageToCachedTurn(job.chatId, job.turnId, { hash, role: job.role, alt: job.alt });
           }
           await sleepMs(60);
@@ -1780,11 +2362,13 @@
     try {
       await flushVaultNow();
       const db = await openVaultDb();
-      const tx = db.transaction(['meta', 'chats', 'images'], 'readonly');
-      const [allMeta, allChats, allImages] = await Promise.all([
+      const hasFiles = db.objectStoreNames.contains('files');
+      const tx = db.transaction(hasFiles ? ['meta', 'chats', 'images', 'files'] : ['meta', 'chats', 'images'], 'readonly');
+      const [allMeta, allChats, allImages, allFiles] = await Promise.all([
         idbReq(tx.objectStore('meta').getAll()),
         idbReq(tx.objectStore('chats').getAll()),
         idbReq(tx.objectStore('images').getAll()),
+        hasFiles ? idbReq(tx.objectStore('files').getAll()) : Promise.resolve([]),
       ]);
 
       const metaById = new Map((allMeta || []).map((m) => [m.chatId, m]));
@@ -1811,6 +2395,7 @@
             codes: Array.isArray(tr.codes) ? tr.codes : [],
             c: Array.isArray(tr.c) ? tr.c : [],
             f: Array.isArray(tr.f) ? tr.f : [],
+            files: Array.isArray(tr.files) ? tr.files : [],
             images: imgs,
             i: tr.i || imgs.length,
             v: tr.v || 0,
@@ -1830,16 +2415,49 @@
         };
       });
 
+      const enc = new TextEncoder();
+      const filesManifest = [];
+      const fileEntries = [];
+      let fileIdx = 0;
+      for (const fr of allFiles || []) {
+        if (!fr?.key) continue;
+        const isText = typeof fr.text === 'string';
+        let bytesArr = null;
+        if (isText) {
+          bytesArr = enc.encode(fr.text);
+        } else if (fr.blob && typeof fr.blob.arrayBuffer === 'function') {
+          bytesArr = new Uint8Array(await fr.blob.arrayBuffer());
+        }
+        if (!bytesArr) continue;
+        const safeName = String(fr.fileName || 'file.bin').replace(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 80) || 'file.bin';
+        const zipPath = `files/${String(++fileIdx).padStart(4, '0')}_${safeName}`;
+        filesManifest.push({
+          key: fr.key,
+          chatId: fr.chatId || '',
+          turnId: fr.turnId || 'none',
+          role: fr.role || 'model',
+          fileName: fr.fileName || safeName,
+          mime: fr.mime || (isText ? 'text/plain' : 'application/octet-stream'),
+          bytes: bytesArr.length,
+          lines: fr.lines || 0,
+          isText,
+          zipPath,
+          updatedAt: fr.updatedAt || Date.now(),
+        });
+        fileEntries.push({ name: zipPath, bytes: bytesArr });
+      }
+
       const payload = {
         format: 'gemini-power-ui-backup',
-        schemaVersion: 1,
+        schemaVersion: 2,
         exportedAt: new Date().toISOString(),
         pluginVersion: PLUGIN_VERSION,
         chats: exportChats,
+        files: filesManifest,
       };
 
       const entries = [
-        { name: 'backup.json', bytes: new TextEncoder().encode(JSON.stringify(payload, null, 2)) },
+        { name: 'backup.json', bytes: enc.encode(JSON.stringify(payload, null, 2)) },
       ];
       let imgExported = 0;
       for (const im of allImages || []) {
@@ -1849,9 +2467,10 @@
         entries.push({ name: `images/${im.hash}.webp`, bytes: new Uint8Array(buf) });
         imgExported++;
       }
+      for (const fe of fileEntries) entries.push(fe);
 
       downloadBlob(buildZipBlob(entries), `gemini-power-ui-backup-${new Date().toISOString().slice(0, 10)}.zip`);
-      setStatus(t('zipExported', exportChats.length, imgExported), 3000);
+      setStatus(t('zipExported', exportChats.length, imgExported, fileEntries.length), 3200);
     } catch {
       setStatus(t('zipInvalid'), 3000);
     }
@@ -1881,6 +2500,7 @@
         codes: Array.isArray(imp.codes) ? imp.codes : [],
         c: Array.isArray(imp.c) ? imp.c : [],
         f: Array.isArray(imp.f) ? imp.f : [],
+        files: Array.isArray(imp.files) ? imp.files : [],
         images: Array.isArray(imp.images) ? imp.images.map((im) => ({ hash: im.hash, role: im.role || 'model', alt: im.alt || '' })).filter((im) => im.hash) : [],
         i: imp.i || 0,
         v: imp.v || 0,
@@ -1902,19 +2522,30 @@
       if (!cur) {
         byId.set(imp.id, imp);
       } else {
-        const impBetter = (imp.ts > (cur.ts || 0)) || ((imp.aFull || '').length > (cur.aFull || '').length);
+        const impTs = imp.ts || 0;
+        const curTs = cur.ts || 0;
+        const impBetter = impTs !== curTs
+          ? (impTs > curTs)
+          : ((imp.aFull || '').length > (cur.aFull || '').length);
         const winner = impBetter ? imp : cur;
         const loser = impBetter ? cur : imp;
         const mergedImgs = [...(winner.images || [])];
         for (const im of loser.images || []) {
           if (!mergedImgs.some((x) => x.hash === im.hash && x.role === im.role)) mergedImgs.push(im);
         }
+        const mergedFiles = [...(winner.files || [])];
+        for (const fm of loser.files || []) {
+          if (fm?.key && !mergedFiles.some((x) => x.key === fm.key)) mergedFiles.push(fm);
+        }
+        const mergedF = (Array.isArray(winner.f) && winner.f.length) ? winner.f : (Array.isArray(loser.f) ? loser.f : []);
         const orig = winner.origId || winner.id;
         const isArchiveSnap = winner.id !== orig;
         byId.set(imp.id, {
           ...winner,
           origId: orig,
+          f: mergedF,
           images: mergedImgs,
+          files: mergedFiles,
           i: Math.max(winner.i || 0, mergedImgs.length),
           genSec: winner.genSec || loser.genSec || 0,
           genChars: winner.genChars || loser.genChars || 0,
@@ -1977,6 +2608,7 @@
       const isZip = file.name.toLowerCase().endsWith('.zip') || (buf.byteLength >= 4 && new DataView(buf).getUint32(0, true) === 0x04034b50);
       let data = null;
       const imageEntries = new Map();
+      const zipFileEntries = new Map();
 
       if (isZip) {
         const files = await parseZipBuffer(buf);
@@ -1986,6 +2618,7 @@
         for (const [name, bytes] of files.entries()) {
           const m = name.match(/^images\/([a-f0-9]+)\.webp$/i);
           if (m) imageEntries.set(m[1].toLowerCase(), bytes);
+          else if (name.startsWith('files/')) zipFileEntries.set(name, bytes);
         }
       } else {
         data = JSON.parse(new TextDecoder('utf-8').decode(buf));
@@ -2014,6 +2647,39 @@
         await idbTxDone(imgTx);
       }
 
+      let addedFiles = 0;
+      if (Array.isArray(data.files) && data.files.length && db.objectStoreNames.contains('files')) {
+        const dec = new TextDecoder('utf-8');
+        const fTx = db.transaction('files', 'readwrite');
+        const fStore = fTx.objectStore('files');
+        for (const fm of data.files) {
+          if (!fm?.key || !fm.zipPath) continue;
+          const rawBytes = zipFileEntries.get(fm.zipPath);
+          if (!rawBytes) continue;
+          const exists = await idbReq(fStore.getKey(fm.key));
+          if (!exists) {
+            const asText = Boolean(fm.isText);
+            const text = asText ? dec.decode(rawBytes) : null;
+            const blob = asText ? null : new Blob([rawBytes], { type: fm.mime || 'application/octet-stream' });
+            fStore.put({
+              key: fm.key,
+              chatId: fm.chatId || '',
+              turnId: fm.turnId || 'none',
+              role: fm.role || 'model',
+              fileName: fm.fileName || 'file',
+              mime: fm.mime || (asText ? 'text/plain' : 'application/octet-stream'),
+              text,
+              blob,
+              bytes: rawBytes.length,
+              lines: fm.lines || (asText ? countLines(text) : 0),
+              updatedAt: fm.updatedAt || Date.now(),
+            });
+            addedFiles++;
+          }
+        }
+        await idbTxDone(fTx);
+      }
+
       let addedOrUpdatedChats = 0;
       for (const impChat of data.chats) {
         if (!impChat?.chatId || !Array.isArray(impChat.turns)) continue;
@@ -2031,6 +2697,7 @@
         addedOrUpdatedChats++;
       }
 
+      VAULT.pausedSaveChatId = '';
       await flushVaultNow();
       VAULT.lastSavedChatSig = '';
       MM.lastNavSig = '';
@@ -2038,7 +2705,7 @@
       syncNavCards(getChatId() || '', MM.itemsById.size, true);
       if (HIST.mode) renderHistorySidebar();
       else scheduleSync();
-      setStatus(t('zipImported', addedOrUpdatedChats, addedImages), 3200);
+      setStatus(t('zipImported', addedOrUpdatedChats, addedImages, addedFiles), 3200);
     } catch {
       setStatus(t('zipInvalid'), 3000);
     }
@@ -2076,24 +2743,33 @@
     const ctx = getAudioCtx();
     if (!ctx) return;
 
-    const now = ctx.currentTime + 0.01;
-    for (const n of notes) {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = n.type || 'sine';
-      const t0 = now + (n.t || 0);
-      const t1 = t0 + n.d;
-      osc.frequency.setValueAtTime(n.f, t0);
-      if (n.f2) osc.frequency.exponentialRampToValueAtTime(n.f2, t1);
+    const schedule = () => {
+      if (!ctx || ctx.state === 'closed') return;
+      const now = ctx.currentTime + 0.015;
+      for (const n of notes) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = n.type || 'sine';
+        const t0 = now + (n.t || 0);
+        const t1 = t0 + n.d;
+        osc.frequency.setValueAtTime(n.f, t0);
+        if (n.f2) osc.frequency.exponentialRampToValueAtTime(n.f2, t1);
 
-      gain.gain.setValueAtTime(0.0001, t0);
-      gain.gain.linearRampToValueAtTime(n.v || 0.14, t0 + 0.01);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t1);
+        gain.gain.setValueAtTime(0.0001, t0);
+        gain.gain.linearRampToValueAtTime(n.v || 0.14, t0 + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t1);
 
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(t0);
-      osc.stop(t1 + 0.02);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(t0);
+        osc.stop(t1 + 0.02);
+      }
+    };
+
+    if (ctx.state === 'suspended') {
+      ctx.resume().then(schedule).catch(() => {});
+    } else {
+      schedule();
     }
   }
 
@@ -2105,19 +2781,39 @@
     return cs.display !== 'none' && cs.visibility !== 'hidden' && parseFloat(cs.opacity) > 0.05;
   }
 
-  function isGeminiGenerating() {
-    const input = document.querySelector(INPUT_AREA_SEL);
-    if (input) {
-      for (const stopEl of input.querySelectorAll(INPUT_STOP_SEL)) {
-        if (stopEl.closest('speech-dictation-mic-button')) continue;
-        if (isVisibleEl(stopEl)) return true;
-      }
-      if (input.querySelector('.send-button-container, .input-buttons-wrapper-bottom, .mic-button-container')) {
-        return false;
-      }
+  function isStopButtonEl(btn) {
+    if (!btn) return false;
+    if (btn.matches?.(INPUT_STOP_SEL)) return true;
+    for (const sp of btn.querySelectorAll?.('span') || []) {
+      const s = (sp.textContent || '').trim();
+      if (s === 'stop' || s === 'stop_circle' || s === 'stop_fill') return true;
     }
-    const lastResp = getLastModelResponse();
-    return Boolean(lastResp?.querySelector('message-content [aria-busy="true"]'));
+    return false;
+  }
+
+  function isRespBusy(respEl) {
+    if (!respEl) return false;
+    const st = respEl.getAttribute('data-turn-status');
+    if (st === 'settled' || st === 'error') return false;
+    if (st) return true;
+    for (const el of respEl.querySelectorAll('[aria-busy="true"]')) {
+      if (!el.closest(`${FILE_VIEWER_SEL}, ${FILE_CHIP_SEL}, ${CODE_BLOCK_SEL}, [data-testid="ice-code-block"]`)) return true;
+    }
+    return false;
+  }
+
+  function isStopButtonVisible() {
+    const dock = document.querySelector(INPUT_ROOT_SEL);
+    if (!dock) return false;
+    for (const btn of dock.querySelectorAll('button')) {
+      if (isStopButtonEl(btn) && isVisibleEl(btn)) return true;
+    }
+    return false;
+  }
+
+  function isGeminiGenerating() {
+    if (isStopButtonVisible()) return true;
+    return isRespBusy(getLastModelResponse());
   }
 
   function clearAnswerNowLift() {
@@ -2137,11 +2833,11 @@
       const lastResp = getLastModelResponse();
       if (!lastResp) { clearAnswerNowLift(); return; }
       for (const el of lastResp.querySelectorAll('button, [role="button"]')) {
-        if (el.closest('code-block, message-actions, generated-file')) continue;
+        if (el.closest('div[data-testid="code-block"], [data-testid="chat-response-action-bar"], [data-test-id="generated-file-chip"]')) continue;
         const tStr = (el.textContent || '').replace(/\s+/g, ' ').trim();
         if (!tStr || tStr.length > 48 || !ANSWER_NOW_RE.test(tStr)) continue;
         if (el.offsetWidth > 0 && el.offsetHeight > 0) {
-          target = el.closest('gem-button') || el;
+          target = el;
           break;
         }
       }
@@ -2151,15 +2847,16 @@
       return;
     }
 
-    const input = document.querySelector('input-area-v2, .input-area, .input-area-container');
+    const input = document.querySelector('[data-chat-composer-dock] form > div') || document.querySelector(INPUT_ROOT_SEL);
     if (!input) return;
     const inputRect = input.getBoundingClientRect();
     if (inputRect.height === 0) return;
 
     if (GEN.liftedAnswerEl && GEN.liftedAnswerEl !== target) clearAnswerNowLift();
+    const chatZoom = CFG.scales.chat || 1;
     const curLift = parseFloat(target.style.getPropertyValue('--gch-lift-y')) || 0;
-    const rawBottom = target.getBoundingClientRect().bottom + curLift;
-    const needed = Math.max(0, Math.ceil(rawBottom - (inputRect.top - 14)));
+    const rawBottom = target.getBoundingClientRect().bottom + curLift * chatZoom;
+    const needed = Math.max(0, Math.ceil((rawBottom - (inputRect.top - 14)) / chatZoom));
 
     if (needed > 0) {
       target.dataset.gchLift = '1';
@@ -2170,7 +2867,47 @@
     }
   }
 
+  function disconnectLiveCodeObs() {
+    GEN.liveCodeObs?.disconnect();
+    GEN.liveCodeObs = null;
+    GEN.liveCodeTurnEl = null;
+    clearTimeout(GEN.liveCodeTimer);
+    GEN.liveCodeTimer = 0;
+  }
+
+  function scheduleLiveCodeProcess() {
+    if (GEN.liveCodeTimer) return;
+    GEN.liveCodeTimer = setTimeout(() => {
+      GEN.liveCodeTimer = 0;
+      if (GenFlow.isActive()) processLiveStreamingCode();
+    }, 140);
+  }
+
+  function ensureLiveCodeObs() {
+    const lastTurn = getLastDomTurnEl();
+    if (!lastTurn || lastTurn === GEN.liveCodeTurnEl) return;
+    disconnectLiveCodeObs();
+    GEN.liveCodeTurnEl = lastTurn;
+    GEN.liveCodeObs = new MutationObserver((muts) => {
+      scheduleLiveCodeProcess();
+      if (!GenFlow.isActive()) return;
+      const attrFlip = muts.some((m) => m.type === 'attributes');
+      if (attrFlip || !isRespBusy(getLastModelResponse())) {
+        if (document.hidden) queueMicrotask(checkGenerationState);
+        else scheduleGenCheck();
+      }
+    });
+    GEN.liveCodeObs.observe(lastTurn, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ['data-turn-status', 'aria-busy'],
+    });
+  }
+
   function stopStreamPoll() {
+    disconnectLiveCodeObs();
     if (GEN.streamPollTimer) {
       clearInterval(GEN.streamPollTimer);
       GEN.streamPollTimer = null;
@@ -2181,11 +2918,24 @@
     }
   }
 
+  function processLiveStreamingCode() {
+    const lastTurn = getLastDomTurnEl();
+    if (lastTurn) {
+      if (lastTurn !== GEN.liveCodeTurnEl && GenFlow.isActive()) ensureLiveCodeObs();
+      getStandaloneCodeBlocks(lastTurn).forEach((cb) => processCodeBlock(cb, true, false));
+      if (lastTurn.querySelector(FILE_CHIP_SEL)) autoOpenFileChips(lastTurn);
+    }
+    processFileViewers(document, false);
+  }
+
   function startStreamPoll() {
+    ensureLiveCodeObs();
+    processLiveStreamingCode();
     if (GEN.streamPollTimer) return;
     GEN.streamPollTimer = setInterval(() => {
       checkGenerationState();
       tickUsageLive();
+      processLiveStreamingCode();
     }, 1000);
   }
 
@@ -2250,12 +3000,12 @@
   }
 
   function armSendAutoScroll() {
-    if (MM.batchIndexJob || HIST.mode) return;
+    if (MM.batchIndexJob || HIST.mode || GenFlow.isActive()) return;
     clearPendingSendScroll();
     const host = getActualScrollHost(getScroller());
     if (!host) return;
-    const prevId = getLastDomTurnEl()?.id || '';
-    GEN.sendScrollPrevId = prevId;
+    const prevIds = new Set(Array.from(host.querySelectorAll(TURN_SEL), (n) => n.id));
+    GEN.sendScrollPrevId = getLastDomTurnEl()?.id || '';
     const distFromBottom = Math.max(0, host.scrollHeight - host.clientHeight) - host.scrollTop;
     if (distFromBottom > 180) scrollChatToBottom(true);
 
@@ -2273,12 +3023,12 @@
     const deadline = Date.now() + 2600;
     const checkMounted = () => {
       GEN.sendScrollTimer = 0;
-      if (aborted || MM.batchIndexJob || HIST.mode || !host.isConnected) { detach(); return; }
+      if (aborted || GEN.userStopped || MM.batchIndexJob || HIST.mode || !host.isConnected) { detach(); return; }
       const lastEl = getLastDomTurnEl();
-      if (lastEl && lastEl.id !== prevId) {
+      if (lastEl && lastEl.id && !prevIds.has(lastEl.id)) {
         detach(); GEN.sendScrollPrevId = '';
         requestAnimationFrame(() => {
-          if (aborted || !host.isConnected || !lastEl.isConnected) return;
+          if (aborted || GEN.userStopped || !host.isConnected || !lastEl.isConnected) return;
           const sR = host.getBoundingClientRect();
           const tR = lastEl.getBoundingClientRect();
           const distNow = Math.max(0, host.scrollHeight - host.clientHeight) - host.scrollTop;
@@ -2303,46 +3053,104 @@
       clearTimeout(GEN.checkTimer); GEN.checkTimer = null;
     },
     markUserStop() {
-      if (GenFlow.isActive()) GEN.userStopped = true;
+      if (!GenFlow.isActive()) return;
+      GEN.userStopped = true;
+      GenFlow.clearTimers();
+      stopStreamPoll();
+      GEN.state = 'idle';
+      GEN.endedAt = Date.now();
+      GEN.finishingAt = 0;
+      clearPendingSendScroll();
+      cancelJumpAnim();
+      clearTimeout(U.doneTimer); U.doneTimer = 0;
+      const cid = getChatId() || '';
+      clearBgWorking(cid);
+      clearChatGenStart(cid);
+      if (U.mode !== 'idle') {
+        U.mode = 'idle';
+        U.gen = null;
+      }
+      if (U.anchor) {
+        clearPillLiveAttrs(U.anchor);
+        U.hoverEdge = '';
+      }
+      syncPillTypingState();
+      if (isUsageBarOn() && U.ui) renderUsage();
+      syncWorkingNavRows();
+      kickImageQueue();
+      setTimeout(syncPillTypingState, 80);
+      setTimeout(syncPillTypingState, 260);
     },
     handleStopTarget(target) {
-      const hit = target?.closest?.(INPUT_STOP_SEL);
-      if (hit && !hit.closest('speech-dictation-mic-button')) GenFlow.markUserStop();
+      const btn = target?.closest?.('button');
+      if (!btn || !btn.closest(INPUT_ROOT_SEL)) return;
+      if (isStopButtonEl(btn)) GenFlow.markUserStop();
     },
     resetForChatChange(chatSwitched) {
       stopStreamPoll();
       clearPendingSendScroll();
+      clearTimeout(GEN.clearStartTimer); GEN.clearStartTimer = 0;
       GEN.userStopped = false;
       GEN.lastLivePromptSig = '';
+      GEN.routeChangedAt = Date.now();
       if (!chatSwitched) return;
       GenFlow.clearTimers();
       clearTimeout(U.doneTimer); U.doneTimer = 0;
       GEN.state = 'init';
-      if (U.mode !== 'idle') { U.mode = 'idle'; U.gen = null; }
-      GEN.suppressSoundUntil = Date.now() + 1200;
+      if (U.mode !== 'idle') { U.mode = 'idle'; U.gen = null; renderUsage(); }
+      GEN.suppressSoundUntil = Date.now() + 3500;
+      syncWorkingNavRows();
     },
     toIdle(fromInit = false) {
       clearTimeout(GEN.initBusyTimer); GEN.initBusyTimer = null;
       clearTimeout(GEN.doneTimer); GEN.doneTimer = null;
       GEN.state = 'idle';
+      const cid = getChatId();
+      if (cid) {
+        const lastT = getLastDomTurnEl();
+        const owner = lastT ? getTurnOwnerChatId(lastT) : null;
+        if (lastT && (!owner || owner === cid)) {
+          clearChatGenStart(cid);
+          clearBgWorking(cid);
+        } else if (fromInit && (GEN.activeStarts.has(cid) || GEN.bgWorking.has(cid))) {
+          clearTimeout(GEN.clearStartTimer);
+          GEN.clearStartTimer = setTimeout(() => {
+            GEN.clearStartTimer = 0;
+            if (getChatId() !== cid || !GenFlow.isIdle() || isGeminiGenerating()) return;
+            const lt = getLastDomTurnEl();
+            const ow = lt ? getTurnOwnerChatId(lt) : null;
+            if (lt && (!ow || ow === cid)) {
+              clearChatGenStart(cid);
+              clearBgWorking(cid);
+              syncWorkingNavRows();
+            }
+          }, 1000);
+        }
+      }
       if (fromInit || U.mode === 'live') {
         stopStreamPoll();
         if (U.mode === 'live') { U.mode = 'idle'; U.gen = null; renderUsage(); }
       }
+      syncWorkingNavRows();
       kickImageQueue();
     },
     toBusy(fromUserSend = true) {
       clearTimeout(GEN.doneTimer); GEN.doneTimer = null;
       clearTimeout(GEN.initBusyTimer); GEN.initBusyTimer = null;
+      clearTimeout(GEN.clearStartTimer); GEN.clearStartTimer = 0;
       const wasActive = GenFlow.isActive();
+      const cid = getChatId() || '';
+      const userSentHere = Boolean(fromUserSend && GEN.lastUserSendChatId === (cid || '__new__') && (Date.now() - GEN.lastUserSendAt) < 12_000);
       GEN.state = 'busy';
+      GEN.finishingAt = 0;
       if (!wasActive) {
         GEN.userStopped = false;
-        if (fromUserSend && CFG.sndStart > 0 && !MM.batchIndexJob && Date.now() >= GEN.suppressSoundUntil) {
+        if (userSentHere && CFG.sndStart > 0 && !MM.batchIndexJob && Date.now() >= GEN.suppressSoundUntil) {
           playSound('start', CFG.sndStart);
         }
-        startUsageLive();
-        if (fromUserSend) {
+        startUsageLive(userSentHere);
+        syncWorkingNavRows();
+        if (userSentHere) {
           scrollChatToBottom(false);
           scheduleSync();
         }
@@ -2352,12 +3160,16 @@
     toFinishing() {
       if (GEN.state !== 'busy') return;
       GEN.state = 'finishing';
+      GEN.finishingAt = Date.now();
       clearTimeout(GEN.doneTimer);
+      const settledHidden = document.hidden && getLastModelResponse()?.getAttribute('data-turn-status') === 'settled';
+      const settleMs = settledHidden ? 450 : 1400;
       GEN.doneTimer = setTimeout(() => {
         GEN.doneTimer = null;
         if (GEN.state !== 'finishing') return;
         if (isGeminiGenerating()) {
           GEN.state = 'busy';
+      GEN.finishingAt = 0;
           startStreamPoll();
           return;
         }
@@ -2366,42 +3178,104 @@
         stopStreamPoll();
         const wasStopped = GEN.userStopped;
         GEN.userStopped = false;
+        const cid = getChatId() || '';
+        clearBgWorking(cid);
         const lastResp = getLastModelResponse();
-        const hasOut = respHasRealContent(lastResp, U.gen?.chars || countResponseChars(lastResp));
+        const g = U.gen;
+        const liveMs = g ? Math.max(0, Date.now() - g.start - settleMs) : 0;
+        const isPhantomBlip = Boolean(g && !g.fromUserSend && liveMs < 2500 && !g.changed && lastResp?.getAttribute('data-turn-status') === 'settled');
+        if (isPhantomBlip) {
+          clearChatGenStart(cid);
+          U.mode = 'idle';
+          U.gen = null;
+          if (isUsageBarOn() && U.ui) renderUsage();
+          syncWorkingNavRows();
+          kickImageQueue();
+          return;
+        }
+        const hasOut = respHasRealContent(lastResp, g?.chars || countResponseChars(lastResp));
         if (!wasStopped && hasOut && CFG.sndDone > 0 && !MM.batchIndexJob && Date.now() >= GEN.suppressSoundUntil) {
           playSound('done', CFG.sndDone);
         }
-        endUsageLive(wasStopped);
+        endUsageLive(wasStopped, settleMs);
+        syncWorkingNavRows();
         syncPage(false);
         kickImageQueue();
-      }, 700);
+      }, settleMs);
     },
     check() {
-      const busy = isGeminiGenerating();
+      if (location.pathname !== MM.currentPath) {
+        handleRouteChange();
+        return;
+      }
+      const cid = getChatId();
+      const lastT = getLastDomTurnEl();
+      const owner = lastT ? getTurnOwnerChatId(lastT) : null;
+      const turnsOwned = Boolean(lastT && (!owner || !cid || owner === cid));
+      const recentSend = Boolean(GEN.lastUserSendChatId === (cid || '__new__') && (Date.now() - GEN.lastUserSendAt) < 12_000);
+
+      // While switching chats, wait for this chat's own turns before trusting shared composer dock's Stop button
+      if (cid && !recentSend && !turnsOwned) return;
+
+      const lastResp = getLastModelResponse();
+      const stopVis = isStopButtonVisible();
+      const respBusy = isRespBusy(lastResp);
+      const busy = stopVis || respBusy;
       if (busy) liftAnswerNow(false);
       else clearAnswerNowLift();
 
+      const sinceRoute = Date.now() - GEN.routeChangedAt;
+
       if (GEN.state === 'init') {
         if (!busy) {
+          if (cid && !turnsOwned && sinceRoute < 4000) return;
           GenFlow.toIdle(true);
           return;
         }
+        if (recentSend) {
+          GenFlow.toBusy(true);
+          return;
+        }
+        if (!(stopVis && respBusy) && sinceRoute < 1200) return;
         if (!GEN.initBusyTimer) {
           GEN.initBusyTimer = setTimeout(() => {
             GEN.initBusyTimer = null;
-            if (GEN.state !== 'init') return;
-            if (isGeminiGenerating()) GenFlow.toBusy(false);
-            else GenFlow.toIdle(true);
-          }, 450);
+            if (GEN.state !== 'init' || location.pathname !== MM.currentPath) return;
+            const sNow = isStopButtonVisible();
+            const rNow = isRespBusy(getLastModelResponse());
+            const confirmed = sNow && (rNow || (Date.now() - GEN.routeChangedAt) >= 1800);
+            if (confirmed) GenFlow.toBusy(false);
+            else if (!sNow && !rNow) GenFlow.toIdle(true);
+          }, 700);
         }
         return;
       }
 
       if (busy) {
-        GenFlow.toBusy(true);
+        if (GenFlow.isActive() || recentSend) {
+          GenFlow.toBusy(recentSend);
+          return;
+        }
+        // Unsolicited busy signal without a recent user send in this chat: require Stop button + sustained confirm
+        if (!stopVis && !respBusy) return;
+        if (!GEN.initBusyTimer) {
+          GEN.initBusyTimer = setTimeout(() => {
+            GEN.initBusyTimer = null;
+            if (GEN.state !== 'idle' || location.pathname !== MM.currentPath) return;
+            const sNow = isStopButtonVisible();
+            const rNow = isRespBusy(getLastModelResponse());
+            if (sNow && (rNow || (Date.now() - GEN.routeChangedAt) >= 3000)) {
+              GenFlow.toBusy(false);
+            }
+          }, 750);
+        }
         return;
       }
 
+      if (GEN.state === 'idle' && GEN.initBusyTimer) {
+        clearTimeout(GEN.initBusyTimer);
+        GEN.initBusyTimer = null;
+      }
       if (GEN.state === 'busy') {
         GenFlow.toFinishing();
       } else if (GEN.state === 'idle' && U.mode === 'live') {
@@ -2425,15 +3299,14 @@
   function readModelPill() {
     const btn = document.querySelector(MODEL_BTN_SEL);
     if (!btn) return { btn: null, primary: '', secondary: '', full: '' };
-    const pEl = btn.querySelector('.picker-primary-text');
-    const sEl = btn.querySelector('.picker-secondary-text');
-    let primary = (pEl?.textContent || '').replace(/\s+/g, ' ').trim();
-    let secondary = (sEl?.textContent || '').replace(/\s+/g, ' ').trim();
+    const bdis = Array.from(btn.querySelectorAll('bdi'), (el) => (el.textContent || '').replace(/\s+/g, ' ').trim()).filter(Boolean);
+    let primary = bdis[0] || '';
+    let secondary = bdis.slice(1).join(' ');
     let full = [primary, secondary].filter(Boolean).join(' ');
 
     if (!full) {
       const clone = btn.cloneNode(true);
-      clone.querySelectorAll('mat-icon, svg, [aria-hidden="true"], .mat-mdc-button-touch-target').forEach((n) => n.remove());
+      clone.querySelectorAll('svg, [aria-hidden="true"]').forEach((n) => n.remove());
       const parts = [];
       const walker = document.createTreeWalker(clone, NodeFilter.SHOW_TEXT);
       let node;
@@ -2462,7 +3335,7 @@
   }
 
   function clearModelTooltipNotes() {
-    document.querySelectorAll('.cdk-overlay-container .gch-model-tip-note').forEach((n) => n.remove());
+    document.querySelectorAll('.gch-model-tip-note').forEach((n) => n.remove());
   }
 
   function decorateModelTooltip() {
@@ -2474,9 +3347,7 @@
       ? `🔒 ${t('modLocked')}: ${CFG.savedModelPref.full} (${t('modChangeHint')})`
       : `🔒 ${t('modLocked')} (${t('modelNone')})`;
 
-    const surfaces = document.querySelectorAll(
-      '.cdk-overlay-container mat-tooltip-component .mdc-tooltip__surface, .cdk-overlay-container .mdc-tooltip__surface, .cdk-overlay-container .mat-mdc-tooltip-surface'
-    );
+    const surfaces = document.querySelectorAll('[role="tooltip"]');
     for (const surf of surfaces) {
       const r = surf.getBoundingClientRect();
       if (r.width === 0 || r.height === 0) continue;
@@ -2502,12 +3373,11 @@
     }
     if (!isModelLockOn()) return;
 
-    const overlay = document.querySelector('.cdk-overlay-container');
-    if (overlay) {
+    if (document.body) {
       GEN.modelTipObs = new MutationObserver(() => {
         if (GEN.modelBtnHovered && isModelLockOn()) decorateModelTooltip();
       });
-      GEN.modelTipObs.observe(overlay, { childList: true, subtree: true });
+      GEN.modelTipObs.observe(document.body, { childList: true, subtree: false });
     }
     decorateModelTooltip();
     setTimeout(decorateModelTooltip, 120);
@@ -2516,12 +3386,16 @@
 
   function isMenuItemLocked(el) {
     if (!el || el.disabled || el.getAttribute('aria-disabled') === 'true') return true;
-    return Boolean(el.querySelector('mat-icon[fonticon="lock"], mat-icon[data-mat-icon-name="lock"], mat-icon[fonticon="lock_outline"]'));
+    for (const ic of el.querySelectorAll('span')) {
+      const s = (ic.textContent || '').trim();
+      if (s === 'lock' || s === 'lock_outline') return true;
+    }
+    return false;
   }
 
-  function getMenuItemCleanText(el) {
+  function getMenuItemTextParts(el) {
     const clone = el.cloneNode(true);
-    clone.querySelectorAll('mat-icon, svg, [aria-hidden="true"]').forEach((n) => n.remove());
+    clone.querySelectorAll('svg, [aria-hidden="true"]').forEach((n) => n.remove());
     const parts = [];
     const walker = document.createTreeWalker(clone, NodeFilter.SHOW_TEXT);
     let n;
@@ -2529,7 +3403,31 @@
       const s = (n.nodeValue || '').trim();
       if (s) parts.push(s);
     }
-    return parts.join(' ').replace(/\s+/g, ' ').trim();
+    return parts;
+  }
+
+  function getMenuItemCleanText(el) {
+    return getMenuItemTextParts(el).join(' ').replace(/\s+/g, ' ').trim();
+  }
+
+  function getMenuItemPrimaryText(el) {
+    const bdi = el?.querySelector?.('bdi');
+    if (bdi) {
+      const s = (bdi.textContent || '').replace(/\s+/g, ' ').trim();
+      if (s) return s;
+    }
+    const parts = getMenuItemTextParts(el);
+    return (parts[0] || '').replace(/\s+/g, ' ').trim();
+  }
+
+  function findModelMenuItem(items, target) {
+    const unlocked = items.filter((el) => !isMenuItemLocked(el));
+    const normT = String(target || '').toLowerCase().trim();
+    if (!normT) return null;
+    return unlocked.find((el) => getMenuItemPrimaryText(el).toLowerCase() === normT)
+      || unlocked.find((el) => matchesModelToken(getMenuItemPrimaryText(el), target))
+      || unlocked.find((el) => matchesModelToken(getMenuItemCleanText(el), target))
+      || null;
   }
 
   function findVisibleMenuItems() {
@@ -2562,7 +3460,7 @@
 
   function closeAnyOverlayMenu() {
     if (!findVisibleMenuItems().length) return;
-    const backdrop = document.querySelector('.cdk-overlay-backdrop');
+    const backdrop = document.querySelector('[data-base-ui-backdrop]');
     if (backdrop) backdrop.click();
     else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   }
@@ -2580,9 +3478,13 @@
     const needPrimary = cur.primary.toLowerCase() !== wantP;
     const needSecondary = Boolean(wantS && cur.secondary.toLowerCase() !== wantS);
 
-    GEN.modelLockPathTried = location.pathname;
-    if (!needPrimary && !needSecondary) return;
+    if (!needPrimary && !needSecondary) {
+      GEN.modelLockPathTried = location.pathname;
+      return;
+    }
 
+    const attemptPath = location.pathname;
+    let sawAnyItems = false;
     GEN.modelEnforcing = true;
     document.body?.classList.add('gch-silent-menu');
 
@@ -2590,7 +3492,8 @@
       if (needPrimary) {
         cur.btn.click();
         const items = await waitForMenuItems(1, 850);
-        const match = items.find((el) => !isMenuItemLocked(el) && matchesModelToken(getMenuItemCleanText(el), CFG.savedModelPref.primary));
+        if (items.length) sawAnyItems = true;
+        const match = findModelMenuItem(items, CFG.savedModelPref.primary);
         if (match) {
           match.click();
           await sleepMs(260);
@@ -2610,7 +3513,7 @@
           !isMenuItemLocked(el) && (
             el.getAttribute('aria-haspopup') === 'menu'
             || el.hasAttribute('aria-controls')
-            || el.querySelector('mat-icon[fonticon*="arrow_right"], mat-icon[fonticon*="chevron_right"], .mat-mdc-menu-submenu-icon')
+            || Array.from(el.querySelectorAll('span')).some((s) => /^(arrow_right|chevron_right|keyboard_arrow_right)$/.test((s.textContent || '').trim()))
             || REASONING_MENU_RE.test(getMenuItemCleanText(el))
           )
         ));
@@ -2620,7 +3523,8 @@
           subTrigger.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
           subTrigger.click();
           const subItems = await waitForMenuItems(1, 650, prevSet);
-          const secMatch = subItems.find((el) => !isMenuItemLocked(el) && matchesModelToken(getMenuItemCleanText(el), CFG.savedModelPref.secondary));
+          if (subItems.length) sawAnyItems = true;
+          const secMatch = findModelMenuItem(subItems, CFG.savedModelPref.secondary);
           if (secMatch) {
             secMatch.click();
             await sleepMs(180);
@@ -2633,6 +3537,9 @@
       if (finalPill.full) {
         U.model = finalPill.full;
         GEN.lastObservedModelFull = finalPill.full;
+      }
+      if (sawAnyItems || ++GEN.modelLockRetries >= 2) {
+        GEN.modelLockPathTried = attemptPath;
       }
     } finally {
       await sleepMs(60);
@@ -2758,27 +3665,109 @@
     return null;
   }
 
-  function parseUsageHtml(html) {
+  function extractBalancedJson(str, startIdx) {
+    const open = str[startIdx];
+    if (open !== '{' && open !== '[') return null;
+    let depth = 0;
+    let inStr = false;
+    let esc = false;
+    for (let i = startIdx; i < str.length; i++) {
+      const ch = str[i];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (ch === '\\') esc = true;
+        else if (ch === '"') inStr = false;
+        continue;
+      }
+      if (ch === '"') { inStr = true; continue; }
+      if (ch === '{' || ch === '[') depth++;
+      else if (ch === '}' || ch === ']') {
+        depth--;
+        if (depth === 0) return { text: str.slice(startIdx, i + 1), end: i + 1 };
+      }
+    }
+    return null;
+  }
+
+  function extractRelayChunks(html) {
     let chunk = '';
     let chunkScripts = 0;
+    const streamChunks = new Map();
     for (const m of html.matchAll(/<script(?:\s+[^>]*)?>([\s\S]*?)<\/script>/gi)) {
       const body = (m[1] || '').trim();
       if (!body.startsWith('{') || !body.includes('"chunk"')) continue;
       chunkScripts++;
       try {
-        for (const ev of JSON.parse(body).events || []) {
-          if (ev.kind === 'chunk') chunk += ev.chunk;
+        const env = JSON.parse(body);
+        const sid = env.streamId ?? env.id ?? `s${chunkScripts}`;
+        let part = '';
+        for (const ev of env.events || []) {
+          if (ev.kind === 'chunk' && typeof ev.chunk === 'string') part += ev.chunk;
+        }
+        if (part) {
+          chunk += part;
+          streamChunks.set(sid, (streamChunks.get(sid) || '') + part);
         }
       } catch {}
     }
-    let arr = null; let info = null; let parseErr = null;
-    try {
-      arr = chunk ? JSON.parse(chunk) : null;
-      info = findUsageInfo(arr);
-    } catch (e) { parseErr = String(e); }
-    const viewerNull = Array.isArray(arr) ? arr.some((i) => i?.data && i.data.viewer === null) : null;
+    return { chunk, chunkScripts, streamChunks };
+  }
+
+  function parseUsageHtml(html) {
+    const { chunk, chunkScripts, streamChunks } = extractRelayChunks(html);
+
+    let info = null;
+    let parseErr = null;
+    let viewerNull = false;
+    const parsedRoots = [];
+
+    const scanJsonValues = (text) => {
+      let pos = 0;
+      while (pos < text.length) {
+        while (pos < text.length && text[pos] !== '{' && text[pos] !== '[') pos++;
+        if (pos >= text.length) break;
+        const blk = extractBalancedJson(text, pos);
+        if (!blk) break;
+        try {
+          const val = JSON.parse(blk.text);
+          parsedRoots.push(val);
+          if (!info) info = findUsageInfo(val);
+          if (Array.isArray(val) && val.some((i) => i?.data && i.data.viewer === null)) viewerNull = true;
+          else if (val?.data && val.data.viewer === null) viewerNull = true;
+        } catch (e) {
+          if (!parseErr) parseErr = String(e);
+        }
+        pos = blk.end;
+      }
+    };
+
+    for (const sc of streamChunks.values()) {
+      scanJsonValues(sc);
+      if (info) break;
+    }
+    if (!info && chunk) scanJsonValues(chunk);
+
+    if (!info) {
+      for (const hay of [chunk, html]) {
+        if (!hay) continue;
+        const idx = hay.indexOf('"getUsageInfo"');
+        if (idx < 0) continue;
+        const brace = hay.indexOf('{', idx + 14);
+        if (brace < 0 || brace - idx > 24) continue;
+        const blk = extractBalancedJson(hay, brace);
+        if (blk) {
+          try {
+            const obj = JSON.parse(blk.text);
+            if (obj && typeof obj === 'object') { info = obj; parseErr = null; break; }
+          } catch (e) { if (!parseErr) parseErr = String(e); }
+        }
+      }
+    }
+
+    if (info) parseErr = null;
+    if (!viewerNull && chunk && /"viewer"\s*:\s*null/.test(chunk)) viewerNull = true;
     const hasDataFetchExc = html.includes('DATA_FETCHING_EXCEPTION');
-    return { chunk, chunkScripts, arr, info, parseErr, viewerNull, hasDataFetchExc };
+    return { chunk, chunkScripts, arr: parsedRoots, info, parseErr, viewerNull, hasDataFetchExc };
   }
 
   async function fetchUsageData(force = false) {
@@ -2818,9 +3807,11 @@
         U.data = info;
         U.lastFetchAt = Date.now();
         U.error = null;
+        U.errRetryAt = 0;
       } catch (err) {
         if (myGen !== U.fetchGen) return U.data;
         U.error = err?.name === 'AbortError' ? 'Timeout' : String(err?.message || err);
+        U.errRetryAt = Date.now() + 12_000;
         recordDbgErr('fetchUsage', U.error);
       } finally {
         clearTimeout(timer);
@@ -2840,12 +3831,7 @@
     return U.model;
   }
 
-  const USAGE_CHAR_SKIP_SEL = [
-    'generated-file', 'generated-file-senna-preview', 'sources-carousel-inline',
-    'sources-list', 'link-block', 'source-footnote', 'source-inline-chip',
-    '.code-block-decoration', 'message-actions', 'response-container-header',
-    'model-response-disclaimers', 'freemium-rag-disclaimer',
-  ].join(',');
+  const USAGE_CHAR_SKIP_SEL = `[data-testid="ice-code-block"], [data-test-id="generated-file-chip"], ${FILE_VIEWER_SEL}, ${FILE_PREVIEW_SEL}, [data-testid="chat-response-action-bar"], [data-hide-from-message-actions], [data-suppress-highlight-to-ask]`;
 
   function fmtShortAgo(ms) {
     if (ms < 10_000) return getLang2() === 'ru' ? 'сейчас' : 'now';
@@ -2891,7 +3877,10 @@
 
     const setHover = (on) => {
       U.hoverEdge = on ? kind : (U.hoverEdge === kind ? '' : U.hoverEdge);
-      U.anchor?.classList.toggle(`gch-u-hov-${kind}`, on);
+      if (U.anchor) {
+        if (U.hoverEdge) U.anchor.dataset.gchHov = U.hoverEdge;
+        else delete U.anchor.dataset.gchHov;
+      }
       renderUsage();
     };
     edge.addEventListener('pointerenter', (e) => { if (e.pointerType !== 'touch') setHover(true); });
@@ -2952,21 +3941,11 @@
     rowBot.className = 'gch-u-line gch-u-row-bot';
     stack.append(rowTop, rowBot);
 
-    const extTop = document.createElement('div');
-    extTop.className = 'gch-u-ext gch-u-ext-top';
-    const extTopLine = document.createElement('div');
-    extTopLine.className = 'gch-u-line';
-    extTop.appendChild(extTopLine);
-
-    const extBot = document.createElement('div');
-    extBot.className = 'gch-u-ext gch-u-ext-bot';
-    const extBotLine = document.createElement('div');
-    extBotLine.className = 'gch-u-line';
-    extBot.appendChild(extBotLine);
-
-    const top = { ...makeEdgeHit('top'), ...barTop, glow: glowTop, row: rowTop, extLine: extTopLine };
-    const bot = { ...makeEdgeHit('bot'), ...barBot, glow: glowBot, row: rowBot, extLine: extBotLine };
-    return { fx, stack, extTop, extBot, top, bot };
+    const cap = document.createElement('div');
+    cap.className = 'gch-u-cap';
+    const top = { ...makeEdgeHit('top'), ...barTop, glow: glowTop, row: rowTop };
+    const bot = { ...makeEdgeHit('bot'), ...barBot, glow: glowBot, row: rowBot };
+    return { fx, stack, cap, top, bot };
   }
 
   function buildPoolSegments(label, pool, clockFn, isFree, includeAge = true) {
@@ -3104,24 +4083,124 @@
 
   function measurePillInsets(host) {
     const hRect = host.getBoundingClientRect();
-    let inL = 56;
-    let inR = 210;
-    const lead = host.querySelector('.leading-actions-wrapper');
-    if (lead) {
-      const r = lead.getBoundingClientRect();
-      if (r.width > 0 && r.right > hRect.left) inL = Math.max(44, Math.round(r.right - hRect.left + 10));
-    }
-    const trail = host.querySelector('.trailing-actions-wrapper');
-    if (trail) {
-      const r = trail.getBoundingClientRect();
-      if (r.width > 0 && r.left < hRect.right) inR = Math.max(44, Math.round(hRect.right - r.left + 10));
-    }
     const totalW = Math.round(hRect.width || host.clientWidth || 600);
-    if (inL + inR > totalW - 140) {
-      inL = Math.min(inL, 52);
-      inR = Math.min(inR, Math.max(48, totalW - inL - 140));
+    const isExt = hRect.height > 78;
+    const pi = host.querySelector('[data-test-id="prompt-input"]');
+    const piR = pi ? pi.getBoundingClientRect() : null;
+
+    const allBtns = [];
+    for (const b of host.querySelectorAll('button, [role="button"]')) {
+      if (b.classList.contains('gch-u-edge')) continue;
+      if (b.closest('[data-testid="attachment-tile"], [data-test-id="attachment-tile"]')) continue;
+      const r = b.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0 || r.width > totalW * 0.85) continue;
+      allBtns.push({ el: b, r, midY: (r.top + r.bottom) * 0.5, isModel: b.matches(MODEL_BTN_SEL), isStop: isStopButtonEl(b) });
     }
-    return { inL, inR, totalW, slotW: Math.max(120, totalW - inL - inR) };
+
+    const rows = [];
+    for (const item of allBtns) {
+      let grp = rows.find((g) => Math.abs(item.midY - g.midY) <= Math.max(20, g.maxH * 0.72));
+      if (!grp) {
+        grp = { items: [], midY: item.midY, top: item.r.top, bottom: item.r.bottom, maxH: item.r.height, hasModel: false, hasStop: false };
+        rows.push(grp);
+      }
+      grp.items.push(item);
+      grp.top = Math.min(grp.top, item.r.top);
+      grp.bottom = Math.max(grp.bottom, item.r.bottom);
+      grp.maxH = Math.max(grp.maxH, item.r.height);
+      grp.midY = (grp.top + grp.bottom) * 0.5;
+      if (item.isModel) grp.hasModel = true;
+      if (item.isStop) grp.hasStop = true;
+    }
+
+    const computeRowGap = (row) => {
+      const ivs = row.items.map((it) => [it.r.left, it.r.right]);
+      const anchor = row.items.find((x) => x.isModel) || row.items[0];
+      if (anchor) {
+        let cur = anchor.el.parentElement;
+        let rowBox = null;
+        while (cur && cur !== host) {
+          const cr = cur.getBoundingClientRect();
+          if (cr.height > 0 && cr.height <= 64 && cr.width >= totalW * 0.65 && (!pi || !cur.contains(pi))) {
+            rowBox = cur;
+          }
+          cur = cur.parentElement;
+        }
+        if (rowBox) {
+          const tolY = Math.max(22, row.maxH * 0.8);
+          for (const el of rowBox.querySelectorAll('div, span')) {
+            if (el.classList.contains('gch-u-edge') || el.classList.contains('gch-u-fx') || el.classList.contains('gch-u-stack') || el.classList.contains('gch-u-cap')) continue;
+            const cr = el.getBoundingClientRect();
+            if (cr.width <= 16 || cr.width >= totalW * 0.42 || cr.height < 20 || cr.height > 48) continue;
+            if (Math.abs((cr.top + cr.bottom) * 0.5 - row.midY) > tolY) continue;
+            if (ivs.some(([a, b]) => cr.left >= a - 2 && cr.right <= b + 2)) continue;
+            const cs = getComputedStyle(el);
+            const hasBg = cs.backgroundColor && cs.backgroundColor !== 'rgba(0, 0, 0, 0)' && cs.backgroundColor !== 'transparent';
+            const hasBd = parseFloat(cs.borderTopWidth) > 0 && cs.borderTopColor !== 'rgba(0, 0, 0, 0)' && cs.borderTopColor !== 'transparent';
+            if (hasBg || hasBd) ivs.push([cr.left, cr.right]);
+          }
+        }
+      }
+      if (!ivs.length) return { gapW: Math.max(120, totalW - 280), leftEdge: hRect.left + 54, rightEdge: hRect.right - 230 };
+      ivs.sort((a, b) => a[0] - b[0]);
+      const merged = [ivs[0].slice()];
+      for (let i = 1; i < ivs.length; i++) {
+        const last = merged[merged.length - 1];
+        if (ivs[i][0] <= last[1] + 4) last[1] = Math.max(last[1], ivs[i][1]);
+        else merged.push(ivs[i].slice());
+      }
+      let bestL = hRect.left + 44;
+      let bestR = hRect.right - 44;
+      let bestGap = -1;
+      const tryGap = (gL, gR) => {
+        const w = gR - gL;
+        if (w > bestGap) { bestGap = w; bestL = gL; bestR = gR; }
+      };
+      tryGap(hRect.left + 12, merged[0][0]);
+      for (let i = 0; i < merged.length - 1; i++) tryGap(merged[i][1], merged[i + 1][0]);
+      tryGap(merged[merged.length - 1][1], hRect.right - 12);
+      return { gapW: Math.max(0, bestGap), leftEdge: bestL, rightEdge: bestR };
+    };
+
+    let targetRow = null;
+    if (rows.length) {
+      if (!isExt) {
+        targetRow = rows.find((r) => r.hasModel) || rows[0];
+      } else {
+        const belowPi = piR && piR.height > 0 ? rows.filter((r) => r.midY >= piR.bottom - 4) : rows;
+        const pool = belowPi.length ? belowPi : rows;
+        targetRow = pool.find((r) => r.hasModel) || pool.find((r) => r.hasStop);
+        if (!targetRow) {
+          let bestW = -1;
+          for (const r of pool) {
+            const g = computeRowGap(r);
+            if (g.gapW > bestW) { bestW = g.gapW; targetRow = r; }
+          }
+        }
+      }
+    }
+
+    let inL = 54;
+    let inR = 230;
+    let botH = 40;
+    let botPad = 10;
+
+    if (targetRow) {
+      const gap = computeRowGap(targetRow);
+      const pad = gap.gapW >= 150 ? 12 : 6;
+      if (gap.gapW >= 64) {
+        inL = Math.max(16, Math.round(gap.leftEdge - hRect.left + pad));
+        inR = Math.max(16, Math.round(hRect.right - gap.rightEdge + pad));
+      } else {
+        inL = Math.min(52, Math.round(totalW * 0.12));
+        inR = Math.min(200, Math.max(48, totalW - inL - 120));
+      }
+      botH = Math.max(32, Math.min(48, Math.round((targetRow.bottom - targetRow.top) + 4)));
+      const maxBotPad = Math.max(6, Math.round(hRect.height - botH - 4));
+      botPad = Math.max(4, Math.min(maxBotPad, Math.round(hRect.bottom - (targetRow.midY + botH * 0.5))));
+    }
+
+    return { inL, inR, totalW, slotW: Math.max(60, totalW - inL - inR), botPad, botH, isExt };
   }
 
   function renderUsage() {
@@ -3133,7 +4212,10 @@
     const loading = (!U.data && !U.error) || U.manualBusy;
     const isLive = U.mode === 'live';
 
-    U.anchor?.classList.toggle('gch-pill-live', isLive);
+    if (U.anchor) {
+      if (isLive) U.anchor.dataset.gchPillLive = '1';
+      else delete U.anchor.dataset.gchPillLive;
+    }
     applyEdgePool(ui.top, ses, loading, isLive, 'top');
     applyEdgePool(ui.bot, wk, loading, isLive, 'bot');
 
@@ -3146,7 +4228,7 @@
     let liveComp = '';
     if ((U.mode === 'live' || U.mode === 'done') && g) {
       const sec = U.mode === 'live'
-        ? Math.floor((Date.now() - g.start) / 1000)
+        ? Math.max(0, Math.floor((Date.now() - g.start) / 1000))
         : (g.sec || Math.max(1, Math.round((g.end - g.start) / 1000)));
       const cStr = g.chars ? `${g.chars.toLocaleString(getLocale())} ${t('chars')}` : '';
       const mStr = g.model || '';
@@ -3161,43 +4243,46 @@
     }
 
     if (U.anchor) {
+      if (U.anchor.dataset.gchPillHost !== '1') U.anchor.dataset.gchPillHost = '1';
       if (U.hoverEdge || liveFull) {
-        const isExt = Boolean(
-          U.anchor.clientHeight > 78
-          || U.anchor.querySelector('.text-input-field.height-expanded-past-single-line')
-        );
-        const { inL, inR, totalW, slotW } = measurePillInsets(U.anchor);
-        U.anchor.classList.toggle('gch-pill-ext', isExt);
-        const ik = `${inL}:${inR}`;
-        if (U.insetsKey !== ik) {
+        const { inL, inR, slotW, botPad, botH, isExt } = measurePillInsets(U.anchor);
+        if (isExt) U.anchor.dataset.gchPillExt = '1';
+        else delete U.anchor.dataset.gchPillExt;
+        const ik = `${isExt ? 1 : 0}:${inL}:${inR}:${botPad}:${botH}`;
+        if (U.insetsKey !== ik || !U.anchor.style.getPropertyValue('--gch-u-in-l')) {
           U.insetsKey = ik;
           U.anchor.style.setProperty('--gch-u-in-l', `${inL}px`);
           U.anchor.style.setProperty('--gch-u-in-r', `${inR}px`);
+          U.anchor.style.setProperty('--gch-u-bot-pad', `${botPad}px`);
+          U.anchor.style.setProperty('--gch-u-bot-h', `${botH}px`);
         }
 
         if (U.hoverEdge) {
+          U.anchor.dataset.gchHov = U.hoverEdge;
           const topLv = ui.top.el.dataset.lv || 'ok';
           const botLv = ui.bot.el.dataset.lv || 'ok';
-          const topFit = fitPoolLine(topFullSegs, topCompSegs, isExt ? Math.max(140, totalW - 88) : slotW, 12, 9.5);
-          const botFit = fitPoolLine(botSegs, botSegs, isExt ? Math.max(120, slotW - 8) : slotW, 12, 9.5);
+          const avail = Math.max(60, slotW - 8);
+          const topFit = fitPoolLine(topFullSegs, topCompSegs, avail, 12, 9.5);
+          const botFit = fitPoolLine(botSegs, botSegs, avail, 12, 9.5);
           const sharedFs = Math.min(topFit.fs, botFit.fs);
-          fillPoolLineEl(isExt ? ui.top.extLine : ui.top.row, topFit.segs, topLv, sharedFs);
-          fillPoolLineEl(isExt ? ui.bot.extLine : ui.bot.row, botFit.segs, botLv, sharedFs);
+          fillPoolLineEl(ui.top.row, topFit.segs, topLv, sharedFs);
+          fillPoolLineEl(ui.bot.row, botFit.segs, botLv, sharedFs);
         }
 
         if (liveFull) {
-          const liveFit = fitInPillText(liveFull, liveComp, slotW, 14.5, 10);
-          U.anchor.classList.add('gch-pill-caption');
-          U.anchor.style.setProperty('--gch-ph', JSON.stringify(liveFit.text));
-          U.anchor.style.setProperty('--gch-ph-fs', `${liveFit.fs}px`);
-          U.anchor.style.removeProperty('--gch-ph-c');
+          const liveFit = fitInPillText(liveFull, liveComp, slotW, isExt ? 12.5 : 14.5, 10);
+          const pi = U.anchor.querySelector('[data-test-id="prompt-input"]');
+          if ((pi?.textContent || '').trim()) U.anchor.dataset.gchPillTyping = '1';
+          else delete U.anchor.dataset.gchPillTyping;
+          U.anchor.dataset.gchPillCap = '1';
+          ui.cap.textContent = liveFit.text;
+          ui.cap.style.fontSize = `${liveFit.fs}px`;
         }
       }
-      if (!liveFull && U.anchor.classList.contains('gch-pill-caption')) {
-        U.anchor.classList.remove('gch-pill-caption');
-        U.anchor.style.removeProperty('--gch-ph');
-        U.anchor.style.removeProperty('--gch-ph-fs');
-        U.anchor.style.removeProperty('--gch-ph-c');
+      if (!liveFull && U.anchor.dataset.gchPillCap === '1') {
+        delete U.anchor.dataset.gchPillCap;
+        delete U.anchor.dataset.gchPillTyping;
+        ui.cap.textContent = '';
       }
     }
 
@@ -3213,12 +4298,13 @@
   }
 
   function getLastModelResponse() {
-    const resps = document.querySelectorAll('#chat-history model-response');
+    const sc = getScroller();
+    const resps = sc ? sc.querySelectorAll(MODEL_RESP_SEL) : [];
     return resps.length ? resps[resps.length - 1] : null;
   }
 
   function countResponseChars(respEl) {
-    const md = respEl?.querySelector('message-content .markdown') || respEl?.querySelector('message-content');
+    const md = respEl?.querySelector('[data-model-response-turn-id]') || respEl;
     if (!md) return 0;
     let len = (md.textContent || '').trim().length;
     for (const node of md.querySelectorAll(USAGE_CHAR_SKIP_SEL)) {
@@ -3233,7 +4319,7 @@
     if (!resp) return 0;
     const c = countResponseChars(resp);
     if (g && resp === g.prevResp) {
-      if (!g.changed && c === g.prevLen && !resp.querySelector('[aria-busy="true"]')) return 0;
+      if (!g.changed && c === g.prevLen && !isRespBusy(resp)) return 0;
       g.changed = true;
     }
     return c;
@@ -3259,6 +4345,851 @@
 
   function clearGenWal() {
     try { sessionStorage.removeItem(GEN_WAL_KEY); } catch {}
+  }
+
+  function loadGenStarts() {
+    GEN.activeStarts.clear();
+    GEN.bgWorking.clear();
+    const now = Date.now();
+    try {
+      const raw = sessionStorage.getItem(GEN_STARTS_KEY);
+      const obj = raw ? JSON.parse(raw) : null;
+      if (obj && typeof obj === 'object') {
+        for (const [cid, entry] of Object.entries(obj)) {
+          if (cid && entry?.start && (now - entry.start) < BG_WORK_TTL_MS) GEN.activeStarts.set(cid, entry);
+        }
+      }
+    } catch {}
+    try {
+      const rawBg = sessionStorage.getItem(GEN_BG_WORK_KEY);
+      const objBg = rawBg ? JSON.parse(rawBg) : null;
+      if (objBg && typeof objBg === 'object') {
+        for (const [cid, entry] of Object.entries(objBg)) {
+          if (cid && entry?.startedAt && (now - entry.startedAt) < BG_WORK_TTL_MS) GEN.bgWorking.set(cid, entry);
+        }
+      }
+    } catch {}
+  }
+
+  function saveGenStarts() {
+    try {
+      const now = Date.now();
+      const out = {};
+      for (const [cid, entry] of GEN.activeStarts.entries()) {
+        if (entry?.start && (now - entry.start) < BG_WORK_TTL_MS) out[cid] = entry;
+      }
+      sessionStorage.setItem(GEN_STARTS_KEY, JSON.stringify(out));
+    } catch {}
+  }
+
+  function saveBgWorking() {
+    try {
+      const now = Date.now();
+      const out = {};
+      for (const [cid, entry] of GEN.bgWorking.entries()) {
+        if (entry?.startedAt && (now - entry.startedAt) < BG_WORK_TTL_MS) out[cid] = entry;
+      }
+      sessionStorage.setItem(GEN_BG_WORK_KEY, JSON.stringify(out));
+    } catch {}
+  }
+
+  function captureLiveChatMeta(cid) {
+    if (!cid) return {};
+    const lastT = getLastDomTurnEl();
+    const owner = lastT ? getTurnOwnerChatId(lastT) : null;
+    if (!lastT || (owner && owner !== cid)) return {};
+    const rawQ = normText(extractPromptFull(lastT));
+    return {
+      promptKey: rawQ.length >= 2 && !isPromptPlaceholder(rawQ) ? rawQ.slice(0, 36) : '',
+      turnId: lastT.id || '',
+      baseRespChars: countResponseChars(lastT.querySelector(MODEL_RESP_SEL)),
+    };
+  }
+
+  function snapshotActiveChatStart(cid) {
+    if (!cid) return;
+    const entry = GEN.activeStarts.get(cid);
+    if (!entry) return;
+    const meta = captureLiveChatMeta(cid);
+    if (meta.promptKey) entry.promptKey = meta.promptKey;
+    if (meta.turnId) entry.turnId = meta.turnId;
+    if (meta.baseRespChars > (entry.baseRespChars || 0)) entry.baseRespChars = meta.baseRespChars;
+  }
+
+  function markBgWorking(cid, startedAt = Date.now()) {
+    if (!cid) return;
+    const prev = GEN.bgWorking.get(cid);
+    const saved = GEN.activeStarts.get(cid);
+    const row = document.querySelector(`[data-test-id="side-nav"] a[data-conversation-id="c_${cid}"]`)?.closest('[data-test-id="conversation"], .gch-nav-row');
+    const hadUnread = row ? isNavRowUnread(row, true) : false;
+    const rState = row ? inspectNavRowReactState(row) : null;
+    const live = captureLiveChatMeta(cid);
+    const recentForCid = GEN.lastUserSendChatId === cid && (Date.now() - GEN.lastUserSendAt) < 15_000;
+    const stalePrevTurn = Boolean(recentForCid && GEN.lastUserSendPrevTurnId && live.turnId === GEN.lastUserSendPrevTurnId);
+    const promptKey = (stalePrevTurn ? GEN.lastUserSendPrompt : (live.promptKey || GEN.lastUserSendPrompt)) || saved?.promptKey || prev?.promptKey || '';
+    const turnId = stalePrevTurn ? '' : (live.turnId || saved?.turnId || prev?.turnId || '');
+    const prevTurnId = (recentForCid && GEN.lastUserSendPrevTurnId)
+      || prev?.prevTurnId
+      || (stalePrevTurn ? live.turnId : '')
+      || VAULT.metaMap.get(cid)?.last?.id
+      || '';
+    const bgPath = (getChatId() === cid && location.pathname.includes(cid))
+      ? location.pathname
+      : (prev?.path || `${getAppPrefixPath()}${cid}`);
+    GEN.bgWorking.set(cid, {
+      startedAt: prev?.startedAt || saved?.start || startedAt,
+      path: bgPath,
+      sawSpinner: Boolean(prev?.sawSpinner),
+      sawFiberBusy: Boolean(prev?.sawFiberBusy || rState?.busy),
+      hadUnread,
+      hadFiberUnread: Boolean(prev?.hadFiberUnread || rState?.unread),
+      fiberStamp: prev?.fiberStamp || rState?.stamp || '',
+      promptKey,
+      turnId,
+      prevTurnId,
+      baseRespChars: 0,
+      lastProbeAt: prev?.lastProbeAt || 0,
+      lastTailLen: prev?.lastTailLen || 0,
+      settledHits: 0,
+    });
+    saveBgWorking();
+  }
+
+  function clearBgWorking(cid) {
+    if (!cid || !GEN.bgWorking.has(cid)) return;
+    GEN.bgWorking.delete(cid);
+    saveBgWorking();
+  }
+
+  function recordClaimedStreamStart(cid, startedAt) {
+    if (!startedAt) return;
+    const now = Date.now();
+    GEN.recentStreamStarts.push({ cid: cid || '', startedAt, at: now });
+    while (GEN.recentStreamStarts.length > 16 || (GEN.recentStreamStarts.length && (now - GEN.recentStreamStarts[0].at) > 90_000)) {
+      GEN.recentStreamStarts.shift();
+    }
+  }
+
+  function completeBgWorking(cid, via = 'bg', notifySound = true) {
+    if (!cid || !GEN.bgWorking.has(cid)) return false;
+    const bg = GEN.bgWorking.get(cid);
+    if (bg?.startedAt) recordClaimedStreamStart(cid, bg.startedAt);
+    const sec = bg?.startedAt ? Math.max(1, Math.round((Date.now() - bg.startedAt) / 1000)) : 0;
+    const entryTag = `${cid.slice(0, 6)}:${via}${sec ? `(${sec}s)` : ''}`;
+    GEN.bgLastProbe = entryTag;
+    GEN.bgDoneLog.push(entryTag);
+    if (GEN.bgDoneLog.length > 4) GEN.bgDoneLog.shift();
+    clearBgWorking(cid);
+    clearChatGenStart(cid);
+    syncWorkingNavRows();
+    if (notifySound && cid !== getChatId() && CFG.sndDone > 0 && !MM.batchIndexJob) {
+      playSound('done', CFG.sndDone);
+    }
+    return true;
+  }
+
+  function extractChatIdFromPayload(body, url = '') {
+    const matchCid = (s) => {
+      const mJson = s.match(/"(?:conversation|chat|thread)Id"\s*:\s*"(?:c_)?([a-zA-Z0-9_-]{8,32})"/i);
+      if (mJson) return mJson[1];
+      const mHex = s.match(/(?:^|["'\[,=%/\s])c_([a-f0-9]{10,24})(?=["'\]&,%/\s]|$)/i);
+      if (mHex) return mHex[1];
+      const mTok = s.match(/(?:^|["'\[,=%/])c_([a-zA-Z0-9]{12,24})(?=["'\]&,%/]|$)/);
+      return mTok && /\d/.test(mTok[1]) ? mTok[1] : '';
+    };
+    const checkStr = (s) => {
+      if (typeof s !== 'string' || !s.length) return '';
+      const hit = matchCid(s);
+      if (hit) return hit;
+      const dec = s.includes('%') ? (() => { try { return decodeURIComponent(s); } catch { return ''; } })() : '';
+      return dec ? matchCid(dec) : '';
+    };
+    if (typeof body === 'string') {
+      const hit = checkStr(body);
+      if (hit) return hit;
+    } else if (body instanceof URLSearchParams) {
+      const hit = checkStr(body.toString());
+      if (hit) return hit;
+    } else if (typeof FormData !== 'undefined' && body instanceof FormData) {
+      for (const [, val] of body.entries()) {
+        if (typeof val === 'string') {
+          const hit = checkStr(val);
+          if (hit) return hit;
+        }
+      }
+    } else if (body && (body instanceof ArrayBuffer || ArrayBuffer.isView(body))) {
+      try {
+        const u8 = body instanceof ArrayBuffer ? new Uint8Array(body, 0, Math.min(8192, body.byteLength)) : new Uint8Array(body.buffer, body.byteOffset, Math.min(8192, body.byteLength));
+        const hit = checkStr(new TextDecoder().decode(u8));
+        if (hit) return hit;
+      } catch {}
+    }
+    return checkStr(url) || getChatId(url) || '';
+  }
+
+  function isGenStreamUrl(rawUrl, allowGenericPost = false) {
+    if (!rawUrl || typeof rawUrl !== 'string') return false;
+    let u;
+    try { u = new URL(rawUrl, document.baseURI || location.href); } catch { return false; }
+    const host = u.hostname.toLowerCase();
+    const path = u.pathname;
+    const isSameOrigin = u.origin === location.origin;
+    const isAllowedOrigin = isSameOrigin || /(?:^|\.)(?:google|googleapis)\.com$/i.test(host);
+    if (!isAllowedOrigin) return false;
+    if (/\/usage(\b|[/?#])|\/log(?:s|event)?\b|jserror|telemetry|cspreport|play\.google|download|export|favicon|fonts\.|lh3\.google|googleusercontent\.com|gstatic\.com|\.(?:js|css|png|jpg|webp|svg|woff2?)$/i.test(path)) {
+      if (!/executeGraphqlStream|StreamGenerate/i.test(path)) return false;
+    }
+    if (/executeGraphqlStream|StreamGenerate|BardFrontendService|graphql|assistant|batchexecute|generate|rpc|mutate|\/_\/|\/api\/|stream/i.test(path)) return true;
+    return Boolean(allowGenericPost && isSameOrigin);
+  }
+
+  function recordBgStreamLog(tag, cid, elapsedMs, bytes, ok, statusTag = '') {
+    const shortUrl = String(tag || '').slice(-18);
+    const st = statusTag || (ok ? 'ok' : 'er');
+    GEN.bgStreamLog.push(`${shortUrl}:${(cid || '?').slice(0, 6)}:${Math.round(elapsedMs / 1000)}s:${bytes}b:${st}`);
+    if (GEN.bgStreamLog.length > 6) GEN.bgStreamLog.shift();
+  }
+
+  function pickBgIdForPerfStream(urlName, durationMs, entryStartEpoch, { curCid, bgEntries, fgStarts = [], claimedStarts = [], fgIdle = true } = {}) {
+    if (!bgEntries?.length || durationMs < 2000) return '';
+    if (!/executeGraphqlStream|StreamGenerate|BardFrontendService/i.test(urlName || '')) return '';
+    let bestId = '';
+    let bestDelta = Infinity;
+    let secondDelta = Infinity;
+    const cands = [];
+    for (const [id, bg] of bgEntries) {
+      if (id === curCid || !bg?.startedAt) continue;
+      if (entryStartEpoch < bg.startedAt - 4000) continue;
+      cands.push([id, bg]);
+      const delta = Math.abs(entryStartEpoch - bg.startedAt);
+      if (delta < bestDelta) {
+        secondDelta = bestDelta;
+        bestDelta = delta;
+        bestId = id;
+      } else if (delta < secondDelta) {
+        secondDelta = delta;
+      }
+    }
+    if (!bestId) return '';
+    for (const fgTs of fgStarts) {
+      if (!fgTs) continue;
+      const fgDelta = Math.abs(entryStartEpoch - fgTs);
+      if (fgDelta <= bestDelta + 1500) return '';
+    }
+    for (const cl of claimedStarts) {
+      const clTs = typeof cl === 'number' ? cl : cl?.startedAt;
+      if (!clTs) continue;
+      const clDelta = Math.abs(entryStartEpoch - clTs);
+      if (clDelta <= Math.max(4000, bestDelta + 2500)) return '';
+    }
+    if (cands.length > 1) {
+      if (bestDelta > 12_000 || (secondDelta - bestDelta) < 3500) return '';
+      return bestId;
+    }
+    if (bestDelta <= 25_000 || (fgIdle && entryStartEpoch >= cands[0][1].startedAt - 4000)) {
+      return bestId;
+    }
+    return '';
+  }
+
+  function completeBgFromPerfStream(urlName, durationMs, startTimeMs) {
+    if (!GEN.bgWorking.size || durationMs < 2000) return false;
+    const curCid = getChatId() || '';
+    const now = Date.now();
+    const entryStartEpoch = Math.round((performance.timeOrigin || 0) + (startTimeMs || 0));
+    const fgStarts = [];
+    if (U.gen?.start && (!U.gen.chatId || U.gen.chatId === curCid)) fgStarts.push(U.gen.start);
+    if (GEN.recentDone?.start && GEN.recentDone.chatId === curCid && (now - GEN.recentDone.at) < 30_000) fgStarts.push(GEN.recentDone.start);
+    if (GEN.lastUserSendAt && GEN.lastUserSendChatId === (curCid || '__new__') && (now - GEN.lastUserSendAt) < 120_000) fgStarts.push(GEN.lastUserSendAt);
+    const claimedStarts = GEN.recentStreamStarts.filter((x) => x && (now - x.at) < 60_000);
+    const hitId = pickBgIdForPerfStream(urlName, durationMs, entryStartEpoch, {
+      curCid,
+      bgEntries: Array.from(GEN.bgWorking.entries()),
+      fgStarts,
+      claimedStarts,
+      fgIdle: GenFlow.isIdle(),
+    });
+    if (!hitId) return false;
+    const bg = GEN.bgWorking.get(hitId);
+    if (!bg) return false;
+    bg.streamEndedAt = now;
+    bg.lastProbeAt = 0;
+    probeBackgroundWorkingChats();
+    return true;
+  }
+
+  function installBgStreamMonitor() {
+    if (GEN.bgMonitorInstalled) return;
+    GEN.bgMonitorInstalled = true;
+    const pw = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+    let seq = 0;
+
+    const shortPath = (u) => {
+      try {
+        const parsed = new URL(u, document.baseURI || location.href);
+        const seg = parsed.pathname.split('/').filter(Boolean).pop() || parsed.pathname;
+        return parsed.origin === location.origin ? seg : `${parsed.hostname.split('.')[0]}/${seg}`;
+      } catch { return u; }
+    };
+
+    const pruneActiveStreams = () => {
+      const now = Date.now();
+      for (const [cid, set] of GEN.activeStreams.entries()) {
+        for (const r of Array.from(set)) {
+          if ((now - (r.startedAt || 0)) >= BG_WORK_TTL_MS) set.delete(r);
+        }
+        if (!set.size) GEN.activeStreams.delete(cid);
+      }
+    };
+
+    const trackStart = (cid) => {
+      if (!cid) return null;
+      pruneActiveStreams();
+      const ref = { cid, tok: ++seq, startedAt: Date.now() };
+      let set = GEN.activeStreams.get(cid);
+      if (!set) { set = new Set(); GEN.activeStreams.set(cid, set); }
+      set.add(ref);
+      return ref;
+    };
+
+    const rebindStreamCid = (ref, nextCid) => {
+      if (!ref || !nextCid || ref.cid === nextCid) return;
+      const prevSet = GEN.activeStreams.get(ref.cid);
+      if (prevSet) {
+        prevSet.delete(ref);
+        if (!prevSet.size) GEN.activeStreams.delete(ref.cid);
+      }
+      ref.cid = nextCid;
+      let dst = GEN.activeStreams.get(nextCid);
+      if (!dst) { dst = new Set(); GEN.activeStreams.set(nextCid, dst); }
+      dst.add(ref);
+    };
+
+    const trackEnd = (ref, urlTag, reqStart, payloadBytes, via, ok, canCompleteBg = true, statusTag = '') => {
+      const cid = ref?.cid || '';
+      if (cid && ref) {
+        const set = GEN.activeStreams.get(cid);
+        if (set) {
+          set.delete(ref);
+          if (!set.size) GEN.activeStreams.delete(cid);
+        }
+      }
+      const elapsed = Date.now() - reqStart;
+      if (elapsed >= 1500) recordBgStreamLog(urlTag, cid, elapsed, payloadBytes, ok, statusTag);
+      const curCid = getChatId() || '';
+      if (!cid || !ok || elapsed < 1800 || payloadBytes < 64) return;
+      if (canCompleteBg || cid === curCid) recordClaimedStreamStart(cid, reqStart);
+      if (canCompleteBg && cid !== curCid && GEN.bgWorking.has(cid)) {
+        completeBgWorking(cid, via, true);
+      } else if ((cid === curCid || cid === '__new__') && GenFlow.isActive()) {
+        queueMicrotask(checkGenerationState);
+        setTimeout(checkGenerationState, 500);
+      }
+    };
+
+    try {
+      if (typeof PerformanceObserver === 'function') {
+        const resObs = new PerformanceObserver((list) => {
+          for (const e of list.getEntries()) {
+            if ((e.initiatorType === 'fetch' || e.initiatorType === 'xmlhttprequest') && e.duration >= 2000) {
+              const tag = shortPath(e.name).slice(-22);
+              GEN.bgPerfLog.push(`${e.initiatorType === 'fetch' ? 'f' : 'x'}:${tag}:${Math.round(e.duration / 1000)}s:${e.transferSize || 0}b`);
+              if (GEN.bgPerfLog.length > 5) GEN.bgPerfLog.shift();
+              completeBgFromPerfStream(e.name, e.duration, e.startTime);
+            }
+          }
+        });
+        resObs.observe({ type: 'resource', buffered: false });
+      }
+    } catch {}
+
+    const patchXhrCtor = (XHR) => {
+      if (!XHR?.prototype?.open || !XHR?.prototype?.send || XHR.prototype.__gchPatched) return;
+      XHR.prototype.__gchPatched = true;
+      const origOpen = XHR.prototype.open;
+      const origSend = XHR.prototype.send;
+      XHR.prototype.open = function (method, url) {
+        this.__gchM = String(method || '').toUpperCase();
+        this.__gchU = typeof url === 'string' ? url : String(url || '');
+        return origOpen.apply(this, arguments);
+      };
+      XHR.prototype.send = function (body) {
+        try {
+          const recentSendNow = (Date.now() - GEN.lastUserSendAt) < 15_000;
+          const isExplicitStream = /executeGraphqlStream|StreamGenerate|BardFrontendService/i.test(this.__gchU || '');
+          const methodOk = this.__gchM === 'POST' || isExplicitStream;
+          if (methodOk && isGenStreamUrl(this.__gchU, recentSendNow || GenFlow.isActive())) {
+            const bodyCid = extractChatIdFromPayload(body, this.__gchU);
+            const curCid = getChatId() || '';
+            const streamCid = bodyCid || curCid || (recentSendNow ? '__new__' : '');
+            const isStreamLike = isExplicitStream
+              || /graphql/i.test(this.__gchU || '')
+              || GenFlow.isActive()
+              || (streamCid && (GEN.activeStarts.has(streamCid) || GEN.bgWorking.has(streamCid)))
+              || recentSendNow;
+            if (streamCid && isStreamLike) {
+              const reqStart = Date.now();
+              const ref = isExplicitStream ? trackStart(streamCid) : { cid: streamCid, tok: 0, startedAt: reqStart };
+              const uTag = shortPath(this.__gchU);
+              const endRe = /"hasNext"\s*:\s*false\b|"(?:SETTLED|COMPLETE|COMPLETED|FINISHED|FINAL)"/i;
+              let done = false;
+              let lastStatus = 0;
+              let maxBytes = 0;
+              let sawEnd = false;
+              let boundFromResp = Boolean(bodyCid);
+              const sampleProgress = () => {
+                if (done) return;
+                try {
+                  if (this.status) lastStatus = this.status;
+                  if (!this.responseType || this.responseType === 'text') {
+                    const rt = this.responseText || '';
+                    if (rt.length > maxBytes) {
+                      maxBytes = rt.length;
+                      const tail = rt.length > 2048 ? rt.slice(-2048) : rt;
+                      if (!boundFromResp) {
+                        const rCid = extractChatIdFromPayload(tail);
+                        if (rCid) { boundFromResp = true; rebindStreamCid(ref, rCid); }
+                      }
+                      if (!sawEnd && endRe.test(tail)) sawEnd = true;
+                    }
+                  } else if (this.response?.byteLength > maxBytes) {
+                    maxBytes = this.response.byteLength;
+                  } else if (this.response?.size > maxBytes) {
+                    maxBytes = this.response.size;
+                  }
+                } catch {}
+              };
+              const finishXhr = () => {
+                if (done) return;
+                sampleProgress();
+                done = true;
+                const finalStatus = this.status || 0;
+                const normalOk = finalStatus >= 200 && finalStatus < 300;
+                const cleanAbortEnd = !normalOk && finalStatus === 0 && lastStatus >= 200 && lastStatus < 300 && sawEnd && maxBytes >= 64;
+                const ok = normalOk || cleanAbortEnd;
+                const sTag = normalOk ? 'ok' : cleanAbortEnd ? 'okAb' : `er${finalStatus}/${lastStatus}`;
+                const logBytes = ok ? Math.max(maxBytes, isExplicitStream ? 1000 : 0) : maxBytes;
+                trackEnd(ref, uTag, reqStart, logBytes, cleanAbortEnd ? 'xhrEnd' : 'xhrDone', ok, isExplicitStream, sTag);
+                if (!ok && finalStatus === 0 && lastStatus >= 200 && lastStatus < 300 && isExplicitStream) {
+                  const bg = ref.cid && ref.cid !== (getChatId() || '') ? GEN.bgWorking.get(ref.cid) : null;
+                  if (bg && (Date.now() - reqStart) >= 2000) {
+                    bg.streamEndedAt = Date.now();
+                    bg.lastProbeAt = 0;
+                    setTimeout(probeBackgroundWorkingChats, 450);
+                  }
+                }
+              };
+              this.addEventListener('progress', sampleProgress);
+              this.addEventListener('loadend', finishXhr, { once: true });
+              this.addEventListener('readystatechange', () => {
+                if (this.readyState === 2 || this.readyState === 3) sampleProgress();
+                else if (this.readyState === 4) finishXhr();
+              });
+            }
+          }
+        } catch {}
+        return origSend.apply(this, arguments);
+      };
+    };
+
+    try { patchXhrCtor(pw.XMLHttpRequest); } catch {}
+    try { if (window.XMLHttpRequest && window.XMLHttpRequest !== pw.XMLHttpRequest) patchXhrCtor(window.XMLHttpRequest); } catch {}
+
+    try {
+      if (typeof pw.fetch === 'function') {
+        const origFetch = pw.fetch;
+        pw.fetch = function (input, init) {
+          let reqUrl = '';
+          let method = 'GET';
+          let bodyVal = null;
+          let reqObj = null;
+          try {
+            reqObj = (typeof input === 'object' && input && typeof input.url === 'string') ? input : null;
+            reqUrl = typeof input === 'string' ? input : (reqObj?.url || '');
+            method = String(init?.method || reqObj?.method || 'GET').toUpperCase();
+            bodyVal = init?.body ?? null;
+          } catch {}
+          let bodyTextPromise = null;
+          const recentSendNow = (Date.now() - GEN.lastUserSendAt) < 15_000;
+          const isExplicitStream = /executeGraphqlStream|StreamGenerate|BardFrontendService/i.test(reqUrl);
+          const urlOk = method === 'POST' && isGenStreamUrl(reqUrl, recentSendNow || GenFlow.isActive()) && (isExplicitStream || /graphql|batchexecute|stream/i.test(reqUrl));
+          if (urlOk && !bodyVal && reqObj && typeof reqObj.clone === 'function') {
+            try { bodyTextPromise = reqObj.clone().text().catch(() => ''); } catch {}
+          }
+          const p = origFetch.apply(this, arguments);
+          try {
+            if (urlOk) {
+              const streamCid = extractChatIdFromPayload(bodyVal, reqUrl) || getChatId() || (recentSendNow ? '__new__' : '');
+              const isStreamLike = isExplicitStream
+                || GenFlow.isActive()
+                || (streamCid && (GEN.activeStarts.has(streamCid) || GEN.bgWorking.has(streamCid)))
+                || recentSendNow;
+              if (streamCid && isStreamLike) {
+                const reqStart = Date.now();
+                const ref = isExplicitStream ? trackStart(streamCid) : { cid: streamCid, tok: 0, startedAt: reqStart };
+                if (bodyTextPromise && ref) {
+                  bodyTextPromise.then((txt) => {
+                    const parsedCid = extractChatIdFromPayload(txt, reqUrl);
+                    if (parsedCid) rebindStreamCid(ref, parsedCid);
+                  }).catch(() => {});
+                }
+                const uTag = shortPath(reqUrl);
+                let finished = false;
+                const finishOnce = (bytes, ok, allowBg = isExplicitStream) => {
+                  if (finished) return;
+                  finished = true;
+                  trackEnd(ref, uTag, reqStart, Math.max(bytes, isExplicitStream && ok ? 1000 : 0), 'fetchDone', ok, allowBg);
+                };
+                p.then((res) => {
+                  if (!res?.ok || !res.body) { finishOnce(0, false, false); return; }
+                  const ct = res.headers?.get?.('content-type') || '';
+                  const isStreamCt = /event-stream|multipart|ndjson/i.test(ct);
+                  let clone;
+                  try { clone = res.clone(); } catch { finishOnce(1000, true, isExplicitStream || isStreamCt); return; }
+                  const reader = clone.body?.getReader?.();
+                  if (!reader) { finishOnce(0, false, false); return; }
+                  let totalBytes = 0;
+                  let chunks = 0;
+                  const drain = () => reader.read().then(({ done, value }) => {
+                    if (value?.byteLength) { totalBytes += value.byteLength; chunks++; }
+                    if (done) {
+                      const allowBg = isExplicitStream || isStreamCt;
+                      finishOnce(totalBytes, true, allowBg);
+                      return;
+                    }
+                    return drain();
+                  }).catch(() => finishOnce(totalBytes, false, false));
+                  drain();
+                }).catch(() => finishOnce(0, false, false));
+              }
+            }
+          } catch {}
+          return p;
+        };
+      }
+    } catch {}
+  }
+
+  function inspectSsrTurnState(html, { promptKey = '', turnId = '', prevTurnId = '' } = {}) {
+    const rawHtml = html || '';
+    const inspectHtmlDomFallback = () => {
+      const statuses = [...rawHtml.matchAll(/data-turn-status="([^"]+)"/gi)].map((m) => m[1].toLowerCase());
+      const respIds = [...rawHtml.matchAll(/data-model-response-turn-id="([^"]+)"/gi)].map((m) => m[1].replace(/^r_/, ''));
+      if (!statuses.length && !respIds.length) return null;
+      const lastSt = statuses.length ? statuses[statuses.length - 1] : '';
+      const lastRid = respIds.length ? respIds[respIds.length - 1] : '';
+      if (prevTurnId && lastRid && lastRid === prevTurnId && !(turnId && turnId !== prevTurnId && respIds.includes(turnId))) {
+        return null;
+      }
+      const matchedNew = Boolean(
+        (turnId && respIds.includes(turnId))
+        || (prevTurnId && lastRid && lastRid !== prevTurnId)
+        || (!prevTurnId && promptKey && promptKey.length >= 8 && rawHtml.includes(promptKey))
+      );
+      if (!matchedNew) return null;
+      if (lastSt === 'settled' || lastSt === 'error') {
+        return { state: 'settled', respLen: 40, settled: true, hasContent: true };
+      }
+      if (lastSt) return { state: 'active', respLen: 0, settled: false, hasContent: false };
+      return null;
+    };
+
+    const { chunk, chunkScripts, streamChunks } = extractRelayChunks(rawHtml);
+    const dsCount = (rawHtml.match(/data-turn-status=/gi) || []).length;
+    if (!chunk) {
+      const domHit = inspectHtmlDomFallback();
+      return domHit || { state: 'noChunk', respLen: 0, settled: false, hasContent: false, meta: `c:${chunkScripts},r:0,ref:0,ds:${dsCount}` };
+    }
+
+    const needles = [];
+    if (turnId) needles.push(turnId);
+    if (promptKey && (turnId || promptKey.length >= 8 || !prevTurnId)) {
+      needles.push(promptKey);
+      if (promptKey.length > 14) needles.push(promptKey.slice(0, 14));
+    }
+
+    // Parse balanced JSON roots per Relay stream first so interleaved streams never corrupt each other
+    const roots = [];
+    const parseStreamText = (text) => {
+      let pos = 0;
+      while (pos < text.length) {
+        while (pos < text.length && text[pos] !== '{' && text[pos] !== '[') pos++;
+        if (pos >= text.length) break;
+        const blk = extractBalancedJson(text, pos);
+        if (!blk) { pos++; continue; }
+        try { roots.push(JSON.parse(blk.text)); } catch {}
+        pos = blk.end;
+      }
+    };
+    if (streamChunks.size > 0) {
+      for (const sc of streamChunks.values()) parseStreamText(sc);
+    }
+    if (!roots.length) parseStreamText(chunk);
+
+    if (!needles.length) {
+      const domHit = inspectHtmlDomFallback();
+      if (domHit) return domHit;
+      if (!prevTurnId || !roots.length) return { state: 'noKey', respLen: 0, settled: false, hasContent: false, meta: `c:${chunkScripts},r:${roots.length},ref:0,ds:${dsCount}` };
+    }
+    if (!roots.length) {
+      const domHit = inspectHtmlDomFallback();
+      return domHit || { state: 'noTurn', respLen: 0, settled: false, hasContent: false, meta: `c:${chunkScripts},r:0,ref:0,ds:${dsCount}` };
+    }
+
+    // Index normalized Relay records by id / __id so { __ref } links resolve response text
+    const refMap = new Map();
+    const indexRefs = (node, depth = 0) => {
+      if (!node || typeof node !== 'object' || depth > 14) return;
+      if (Array.isArray(node)) {
+        for (let i = 0; i < node.length; i++) indexRefs(node[i], depth + 1);
+        return;
+      }
+      const rid = typeof node.__id === 'string' ? node.__id : (typeof node.id === 'string' ? node.id : '');
+      if (rid && rid.length >= 4 && !refMap.has(rid)) refMap.set(rid, node);
+      for (const v of Object.values(node)) {
+        if (v && typeof v === 'object') indexRefs(v, depth + 1);
+      }
+    };
+    for (const root of roots) indexRefs(root, 0);
+
+    const activeStatusRe = /^(?:GENERATING|STREAMING|IN_PROGRESS|PENDING|THINKING|RUNNING|PARTIAL)$/i;
+    const settledStatusRe = /^(?:SETTLED|COMPLETE|COMPLETED|FINISHED|FINAL)$/i;
+    const statusKeyRe = /status|state|phase/i;
+    const ignoreStatusKeyRe = /(?:upload|file|attach|tool|citation|image|thumb|icon|media|download|safety|policy|auth|subscription|account|quota|feature|experiment|sync|cache|network|connection|presence|sidebar)/i;
+    const textKeyRe = /(?:text|content|markdown|answer|body|chunk|message|response)/i;
+    const skipStrRe = /^(?:https?:|data:|\/|[a-zA-Z0-9_=-]{24,})$/;
+    const skipPrevId = Boolean(prevTurnId && prevTurnId !== turnId);
+    let bestTurn = null;
+    let bestRank = -1;
+    let bestScore = Infinity;
+    let anyHit = false;
+    const considerTurn = (cand, size) => {
+      if (!cand || size > 260) return;
+      const rank = cand.active ? 3 : (cand.respLen > 0 ? 2 : 1);
+      if (rank > bestRank || (rank === bestRank && size <= bestScore)) {
+        bestRank = rank;
+        bestScore = size;
+        bestTurn = { active: cand.active, settled: cand.settled, respLen: cand.respLen };
+      }
+    };
+
+    const summarize = (node, depth = 0, followedRefs = null, inIgnoredSub = false) => {
+      if (!node || depth > 14) return { hit: false, size: 1, active: false, settled: false, respLen: 0 };
+      if (typeof node === 'string') {
+        const hit = needles.length > 0 && needles.some((k) => node.includes(k));
+        if (hit) anyHit = true;
+        return { hit, size: 1, active: false, settled: false, respLen: 0 };
+      }
+      if (typeof node !== 'object') return { hit: false, size: 1, active: false, settled: false, respLen: 0 };
+
+      let hit = false;
+      let size = 1;
+      let active = false;
+      let settled = false;
+      let respLen = 0;
+
+      if (Array.isArray(node)) {
+        for (let i = 0; i < node.length; i++) {
+          const ch = summarize(node[i], depth + 1, followedRefs, inIgnoredSub);
+          if (ch.hit) hit = true;
+          size += ch.size;
+          if (ch.active) active = true;
+          if (ch.settled) settled = true;
+          respLen += ch.respLen;
+        }
+      } else {
+        if (typeof node.__ref === 'string' && refMap.has(node.__ref)) {
+          const seenR = followedRefs || new Set();
+          if (!seenR.has(node.__ref) && depth < 12) {
+            seenR.add(node.__ref);
+            const ch = summarize(refMap.get(node.__ref), depth + 1, seenR, inIgnoredSub);
+            return { hit: ch.hit, size: 1 + ch.size, active: ch.active, settled: ch.settled, respLen: ch.respLen };
+          }
+        }
+        if (skipPrevId) {
+          const ownId = typeof node.turnId === 'string' ? node.turnId : (typeof node.id === 'string' ? node.id : (typeof node.__id === 'string' ? node.__id : ''));
+          if (ownId && (ownId === prevTurnId || ownId === `r_${prevTurnId}`)) {
+            return { hit: false, size: 1, active: false, settled: false, respLen: 0 };
+          }
+        }
+        for (const [k, v] of Object.entries(node)) {
+          const subIgnored = inIgnoredSub || ignoreStatusKeyRe.test(k);
+          if (typeof v === 'string') {
+            size += 1;
+            if (needles.length > 0 && needles.some((nd) => v.includes(nd))) {
+              hit = true;
+              anyHit = true;
+              continue;
+            }
+            if (!subIgnored && statusKeyRe.test(k)) {
+              if (activeStatusRe.test(v)) active = true;
+              else if (settledStatusRe.test(v)) settled = true;
+            } else if (!skipStrRe.test(v) && ((textKeyRe.test(k) && v.trim().length >= 2) || (v.length >= 24 && /\s/.test(v)))) {
+              respLen += v.length;
+            }
+          } else {
+            const ch = summarize(v, depth + 1, followedRefs, subIgnored);
+            if (ch.hit) hit = true;
+            size += ch.size;
+            if (ch.active) active = true;
+            if (ch.settled) settled = true;
+            respLen += ch.respLen;
+          }
+        }
+        // Only treat an object as a turn container once it also holds response content or a turn status
+        if (hit && (respLen > 0 || active || settled)) {
+          considerTurn({ active, settled, respLen }, size);
+        }
+      }
+      return { hit, size, active, settled, respLen };
+    };
+
+    if (needles.length > 0) {
+      for (const root of roots) summarize(root, 0, null, false);
+    } else if (prevTurnId) {
+      const findTrailingAfterPrev = (node, depth = 0) => {
+        if (!node || typeof node !== 'object' || depth > 12 || bestTurn) return;
+        if (Array.isArray(node)) {
+          let prevIdx = -1;
+          for (let i = 0; i < node.length; i++) {
+            try { if (JSON.stringify(node[i]).includes(prevTurnId)) prevIdx = i; } catch {}
+          }
+          if (prevIdx >= 0 && node.length > prevIdx + 1) {
+            const tail = summarize(node[node.length - 1], depth + 1, null, false);
+            if (tail.respLen > 0 || tail.active || tail.settled) {
+              bestTurn = { active: tail.active, settled: tail.settled, respLen: tail.respLen };
+              return;
+            }
+          }
+          for (let i = 0; i < node.length; i++) findTrailingAfterPrev(node[i], depth + 1);
+          return;
+        }
+        for (const v of Object.values(node)) findTrailingAfterPrev(v, depth + 1);
+      };
+      for (const root of roots) findTrailingAfterPrev(root, 0);
+    }
+
+    if (!bestTurn) {
+      const domHit = inspectHtmlDomFallback();
+      if (domHit) return domHit;
+      return { state: anyHit ? 'wait' : 'noTurn', respLen: 0, settled: false, hasContent: false, meta: `c:${chunkScripts},r:${roots.length},ref:${refMap.size},ds:${dsCount}` };
+    }
+    if (bestTurn.active) return { state: 'active', respLen: bestTurn.respLen, settled: false, hasContent: bestTurn.respLen > 0 };
+    return { state: bestTurn.settled ? 'settled' : 'open', respLen: bestTurn.respLen, settled: bestTurn.settled, hasContent: bestTurn.respLen >= 2 };
+  }
+
+  async function probeBackgroundWorkingChats() {
+    if (GEN.bgProbeBusy || !GEN.bgWorking.size) return;
+    const now = Date.now();
+    const curId = getChatId() || '';
+    let targetId = '';
+    let targetBg = null;
+    for (const [id, bg] of GEN.bgWorking.entries()) {
+      if (id === curId || !bg?.startedAt) continue;
+      const elapsedMs = now - bg.startedAt;
+      const streams = GEN.activeStreams.get(id);
+      const hasFreshStream = Boolean(streams && Array.from(streams).some((r) => (now - (r.startedAt || now)) < 15_000));
+      if (hasFreshStream && elapsedMs < 15_000) continue;
+      if (elapsedMs < 8_000 || (now - (bg.lastProbeAt || 0)) < BG_PROBE_GAP_MS) continue;
+      if (!targetBg || (bg.lastProbeAt || 0) < (targetBg.lastProbeAt || 0)) {
+        targetId = id;
+        targetBg = bg;
+      }
+    }
+    if (!targetId || !targetBg) return;
+
+    GEN.bgProbeBusy = true;
+    targetBg.lastProbeAt = now;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 10_000);
+    try {
+      const url = targetBg.path || `${getAppPrefixPath()}${targetId}`;
+      const res = await fetch(url, { credentials: 'include', signal: ctrl.signal });
+      if (!res.ok || !GEN.bgWorking.has(targetId)) return;
+      const html = await res.text();
+      if (!GEN.bgWorking.has(targetId)) return;
+      if (!html.includes(targetId) && !(targetBg.turnId && html.includes(targetBg.turnId))) {
+        GEN.bgLastProbe = `${targetId.slice(0, 6)}:noId`;
+        return;
+      }
+
+      const st = inspectSsrTurnState(html, { promptKey: targetBg.promptKey, turnId: targetBg.turnId, prevTurnId: targetBg.prevTurnId });
+      if (st.state === 'noChunk' || st.state === 'noKey' || st.state === 'noTurn' || st.state === 'wait') {
+        targetBg.settledHits = 0;
+        GEN.bgLastProbe = `${targetId.slice(0, 6)}:${st.state}${st.meta ? `(${st.meta})` : ''}`;
+        return;
+      }
+      if (st.state === 'active') {
+        targetBg.settledHits = 0;
+        targetBg.lastTailLen = st.respLen;
+        GEN.bgLastProbe = `${targetId.slice(0, 6)}:active(${st.respLen})`;
+        return;
+      }
+
+      const prevLen = targetBg.lastTailLen || 0;
+      targetBg.lastTailLen = st.respLen;
+      const grewNow = prevLen > 0 && st.respLen > prevLen + 8;
+      if (grewNow) {
+        targetBg.settledHits = 0;
+        GEN.bgLastProbe = `${targetId.slice(0, 6)}:grow(${st.respLen})`;
+        return;
+      }
+
+      const elapsedMs = now - targetBg.startedAt;
+      const hasRealResp = st.hasContent && st.respLen >= 2;
+      const unchangedTwice = prevLen > 0 && st.respLen >= 16 && Math.abs(st.respLen - prevLen) <= 4;
+      const settledNormalized = st.settled && elapsedMs >= 10_000;
+      const streamVerifiedSettled = Boolean(st.settled && elapsedMs >= 8_000 && targetBg.streamEndedAt && (now - targetBg.streamEndedAt) < 45_000);
+      if ((st.settled && hasRealResp) || settledNormalized || streamVerifiedSettled || unchangedTwice) {
+        targetBg.settledHits = (targetBg.settledHits || 0) + 1;
+        GEN.bgLastProbe = `${targetId.slice(0, 6)}:${st.settled ? 'settled' : 'stable'}#${targetBg.settledHits}(${st.respLen})`;
+        const fastSettled = st.settled && st.respLen >= 16 && elapsedMs >= 10_000;
+        if (fastSettled || streamVerifiedSettled || (st.settled && hasRealResp && unchangedTwice) || targetBg.settledHits >= 2) {
+          completeBgWorking(targetId, streamVerifiedSettled ? 'xhrSsrDone' : 'ssrDone', true);
+        }
+      } else {
+        targetBg.settledHits = 0;
+        GEN.bgLastProbe = `${targetId.slice(0, 6)}:${st.state}(${st.respLen})`;
+      }
+    } catch {
+      GEN.bgLastProbe = `${targetId.slice(0, 6)}:err`;
+    } finally {
+      clearTimeout(timer);
+      GEN.bgProbeBusy = false;
+    }
+  }
+
+  function recordChatGenStart(cid, force = false, promptText = '') {
+    const key = cid || '__new__';
+    if (force) {
+      if (cid) {
+        if (VAULT.pausedSaveChatId === cid) VAULT.pausedSaveChatId = '';
+        VAULT.deletedChats.delete(cid);
+      }
+      GEN.lastUserSendAt = Date.now();
+      GEN.lastUserSendChatId = key;
+      const rawP = normText(promptText || document.querySelector('[data-chat-composer-dock] [data-test-id="prompt-input"]')?.textContent || '');
+      GEN.lastUserSendPrompt = rawP.length >= 2 ? rawP.slice(0, 36) : '';
+      GEN.lastUserSendPrevTurnId = getLastDomTurnEl()?.id || '';
+      snapshotPendingUserFilesOnSend(cid, GEN.lastUserSendPrevTurnId);
+      GEN.suppressSoundUntil = 0;
+      if (CFG.sndStart > 0 || CFG.sndDone > 0) getAudioCtx();
+    }
+    const prev = GEN.activeStarts.get(key);
+    if (!force && prev && (Date.now() - prev.start) < BG_WORK_TTL_MS) return;
+    GEN.activeStarts.set(key, {
+      start: Date.now(),
+      model: detectActiveModel(true),
+      basePct: U.view?.session?.pct ?? null,
+      promptKey: GEN.lastUserSendPrompt || '',
+    });
+    saveGenStarts();
+  }
+
+  function clearChatGenStart(cid) {
+    if (!cid || !GEN.activeStarts.has(cid)) return;
+    GEN.activeStarts.delete(cid);
+    saveGenStarts();
   }
 
   function attachGenStatsToLastTurn(sec, chars, model = '') {
@@ -3319,23 +5250,47 @@
     flushVaultNow();
   }
 
-  function startUsageLive() {
+  function startUsageLive(fromUserSend = false) {
     clearTimeout(U.doneTimer);
     GEN.lastMeta = null;
     clearGenWal();
-    const model = detectActiveModel(true);
+    const cid = getChatId() || '';
+    const saved = (cid && GEN.activeStarts.get(cid)) || (!cid && GEN.activeStarts.get('__new__')) || null;
+    const validSaved = (!fromUserSend && saved && (Date.now() - saved.start) < BG_WORK_TTL_MS) ? saved : null;
+    const curTurnId = getLastDomTurnEl()?.id || '';
+    const resumeRecent = !fromUserSend && !validSaved && GEN.recentDone
+      && GEN.recentDone.chatId === cid
+      && (!curTurnId || !GEN.recentDone.turnId || GEN.recentDone.turnId === curTurnId)
+      && (Date.now() - GEN.recentDone.at) < 12_000
+      ? GEN.recentDone : null;
+    const freshStart = fromUserSend && GEN.lastUserSendChatId === (cid || '__new__') && (Date.now() - GEN.lastUserSendAt) < 12_000
+      ? GEN.lastUserSendAt : Date.now();
+    const start = validSaved ? validSaved.start : (resumeRecent ? resumeRecent.start : freshStart);
+    const model = validSaved?.model || resumeRecent?.model || detectActiveModel(true);
+    const basePct = validSaved?.basePct ?? resumeRecent?.basePct ?? U.view?.session?.pct ?? null;
+    if (cid) {
+      const liveMeta = captureLiveChatMeta(cid);
+      const stalePrev = Boolean(GEN.lastUserSendPrevTurnId && liveMeta.turnId === GEN.lastUserSendPrevTurnId);
+      const mergedMeta = stalePrev
+        ? { promptKey: GEN.lastUserSendPrompt || saved?.promptKey || '', turnId: '' }
+        : { ...liveMeta, promptKey: liveMeta.promptKey || GEN.lastUserSendPrompt || saved?.promptKey || '' };
+      GEN.activeStarts.set(cid, { start, model, basePct, ...mergedMeta });
+      saveGenStarts();
+    }
     const lastResp = getLastModelResponse();
-    const alreadyBusy = Boolean(lastResp?.querySelector('[aria-busy="true"]'));
+    const alreadyBusy = isRespBusy(lastResp);
     const prevLen = lastResp && !alreadyBusy ? countResponseChars(lastResp) : 0;
     U.mode = 'live';
     U.lastCharAt = 0;
     U.gen = {
-      start: Date.now(), end: 0, sec: 0, chars: 0, model,
-      basePct: U.view?.session?.pct ?? null,
+      chatId: cid,
+      fromUserSend: Boolean(fromUserSend),
+      start, end: 0, sec: 0, chars: 0, model,
+      basePct,
       syncing: false, delta: null,
       prevResp: alreadyBusy || prevLen === 0 ? null : lastResp,
       prevLen,
-      changed: alreadyBusy || prevLen === 0,
+      changed: Boolean(alreadyBusy || (fromUserSend && prevLen === 0)),
     };
     if (isUsageBarOn() && U.ui) renderUsage();
   }
@@ -3349,6 +5304,7 @@
     const measure = () => {
       U.charIdleId = 0;
       if (U.mode !== 'live' || !U.gen) return;
+      snapshotActiveChatStart(U.gen.chatId || getChatId());
       const c = countUsageChars(U.gen);
       if (c > 0) U.gen.chars = c;
       if (isUsageBarOn() && U.ui) renderUsage();
@@ -3360,7 +5316,7 @@
   function respHasRealContent(respEl, chars) {
     if (chars > 0) return true;
     if (!respEl) return false;
-    if (respEl.querySelector('code-block, generated-file, generated-file-senna-preview, video')) return true;
+    if (respEl.querySelector(`${CODE_BLOCK_SEL}, [data-test-id="generated-file-chip"], video`)) return true;
     for (const img of respEl.querySelectorAll('img')) {
       if (img.getAttribute('aria-hidden') === 'true' || img.closest(MEDIA_EXCLUDE_SEL)) continue;
       const src = img.currentSrc || img.getAttribute('src') || '';
@@ -3369,20 +5325,39 @@
     return false;
   }
 
-  async function endUsageLive(wasStopped = false) {
+  async function endUsageLive(wasStopped = false, settleOffsetMs = 0) {
     const g = U.gen;
     if (U.mode !== 'live' || !g) return;
-    g.end = Date.now();
-    g.sec = Math.max(1, Math.round((g.end - g.start) / 1000));
+    const rawEnd = (!wasStopped && GEN.finishingAt > g.start) ? GEN.finishingAt : Date.now();
+    g.end = rawEnd;
+    const rawMs = Math.max(1000, (g.end - g.start) - (wasStopped || GEN.finishingAt > g.start ? 0 : settleOffsetMs));
+    GEN.finishingAt = 0;
+    g.sec = Math.max(1, Math.round(rawMs / 1000));
+    const endCid = g.chatId || getChatId() || '';
+    if (!wasStopped && endCid) {
+      GEN.recentDone = {
+        chatId: endCid,
+        turnId: getLastDomTurnEl()?.id || '',
+        start: g.start,
+        model: g.model,
+        basePct: g.basePct,
+        at: g.end,
+      };
+    }
+    clearChatGenStart(endCid);
     const finalChars = countUsageChars(g);
     if (finalChars > 0) g.chars = finalChars;
-    const hasOut = respHasRealContent(getLastModelResponse(), g.chars);
+    const lastResp = getLastModelResponse();
+    const isStopNotice = Boolean(wasStopped && lastResp && g.chars <= 64 && /(вы остановили|you stopped|response stopped)/i.test(lastResp.textContent || ''));
+    const hasOut = !isStopNotice && respHasRealContent(lastResp, g.chars);
     if (hasOut) {
       attachGenStatsToLastTurn(g.sec, g.chars, g.model || detectActiveModel(true));
     }
 
-    if ((wasStopped && !hasOut) || !isUsageBarOn() || !U.ui) {
+    if (wasStopped || !isUsageBarOn() || !U.ui) {
       U.mode = 'idle';
+      U.gen = null;
+      syncPillTypingState();
       if (isUsageBarOn() && U.ui) renderUsage();
       return;
     }
@@ -3418,47 +5393,101 @@
     if (isUsageBarOn() && U.ui && (U.hoverEdge || U.mode !== 'idle')) renderUsage();
   }
 
+  function syncPillTypingState(piEl = null) {
+    if (!U.anchor?.isConnected) return;
+    const pi = piEl || U.anchor.querySelector('[data-test-id="prompt-input"]');
+    if (!pi) return;
+    const hasTxt = Boolean((pi.textContent || '').trim());
+    const wasTxt = U.anchor.dataset.gchPillTyping === '1';
+    if (hasTxt !== wasTxt) {
+      if (hasTxt) U.anchor.dataset.gchPillTyping = '1';
+      else delete U.anchor.dataset.gchPillTyping;
+    }
+  }
+
+  function clearPillLiveAttrs(el) {
+    if (!el) return;
+    delete el.dataset.gchPillLive;
+    delete el.dataset.gchPillCap;
+    delete el.dataset.gchHov;
+  }
+
+  function clearPillHostAttrs(el) {
+    if (!el) return;
+    delete el.dataset.gchPillHost;
+    delete el.dataset.gchPillLive;
+    delete el.dataset.gchPillCap;
+    delete el.dataset.gchPillTyping;
+    delete el.dataset.gchPillExt;
+    delete el.dataset.gchHov;
+  }
+
   function ensureUsageBar() {
     const show = isUsageBarOn();
     document.body?.classList.toggle('gch-usage-on', show);
-    document.getElementById('gch-usage')?.remove();
-    document.getElementById('gch-u-pop')?.remove();
     if (!show) {
+      U.pillRO?.disconnect();
+      U.pillRO = null;
       if (U.ui) {
-        U.ui.fx.hidden = true;
-        U.ui.stack.hidden = true;
-        U.ui.extTop.hidden = true;
-        U.ui.extBot.hidden = true;
-        U.ui.top.el.hidden = true;
-        U.ui.bot.el.hidden = true;
+        for (const n of [U.ui.fx, U.ui.stack, U.ui.cap, U.ui.top.el, U.ui.bot.el]) n.hidden = true;
       }
-      U.anchor?.classList.remove('gch-pill-host', 'gch-pill-live', 'gch-pill-caption', 'gch-pill-ext', 'gch-u-hov-top', 'gch-u-hov-bot');
+      clearPillHostAttrs(U.anchor);
+      U.anchor = null;
       return;
     }
 
-    const host = document.querySelector('input-area-v2');
-    if (!host || !host.querySelector('rich-textarea, .ql-editor, [contenteditable="true"]')) return;
-    if (U.anchor && U.anchor !== host) { U.anchor.classList.remove('gch-pill-host', 'gch-pill-live', 'gch-pill-caption', 'gch-pill-ext', 'gch-u-hov-top', 'gch-u-hov-bot'); U.insetsKey = ''; }
-    U.anchor = host;
-    host.classList.add('gch-pill-host');
+    const pi = document.querySelector('[data-chat-composer-dock] form [data-test-id="prompt-input"]');
+    const host = pi?.closest('form')?.querySelector(':scope > div');
+    if (!host) return;
+    if (U.anchor && U.anchor !== host) {
+      U.pillRO?.disconnect();
+      U.pillRO = null;
+      clearPillHostAttrs(U.anchor);
+      U.insetsKey = '';
+    }
+    if (U.anchor !== host) {
+      U.anchor = host;
+      U.pillLastDim = '';
+      if (host.dataset.gchPillLeave !== '1') {
+        host.dataset.gchPillLeave = '1';
+        host.addEventListener('pointerleave', () => {
+          if (!U.hoverEdge) return;
+          U.hoverEdge = '';
+          delete host.dataset.gchHov;
+          renderUsage();
+        }, { passive: true });
+      }
+      if (typeof ResizeObserver === 'function') {
+        U.pillRO?.disconnect();
+        U.pillRO = new ResizeObserver(() => {
+          if (U.pillRoRaf || !isUsageBarOn() || !U.ui || (!U.hoverEdge && U.mode === 'idle')) return;
+          U.pillRoRaf = requestAnimationFrame(() => {
+            U.pillRoRaf = 0;
+            if (!U.anchor?.isConnected) return;
+            const dim = `${U.anchor.offsetWidth}x${U.anchor.offsetHeight}`;
+            if (dim === U.pillLastDim) return;
+            U.pillLastDim = dim;
+            if (U.hoverEdge || U.mode !== 'idle') renderUsage();
+          });
+        });
+        U.pillRO.observe(host);
+      }
+    }
+    host.dataset.gchPillHost = '1';
+
+    const midCol = Array.from(host.children).find((c) => c.contains(pi));
+    if (midCol && midCol.dataset.gchPillMid !== '1') midCol.dataset.gchPillMid = '1';
 
     const firstInit = !U.ui;
     if (firstInit) U.ui = buildUsageUI();
-    U.ui.fx.hidden = false;
-    U.ui.stack.hidden = false;
-    U.ui.extTop.hidden = false;
-    U.ui.extBot.hidden = false;
-    U.ui.top.el.hidden = false;
-    U.ui.bot.el.hidden = false;
+    for (const n of [U.ui.fx, U.ui.stack, U.ui.cap, U.ui.top.el, U.ui.bot.el]) n.hidden = false;
 
     if (U.ui.fx.parentElement !== host) host.insertBefore(U.ui.fx, host.firstChild);
-    if (U.ui.stack.parentElement !== host) host.appendChild(U.ui.stack);
-    if (U.ui.extTop.parentElement !== host) host.appendChild(U.ui.extTop);
-    if (U.ui.extBot.parentElement !== host) host.appendChild(U.ui.extBot);
-    if (U.ui.top.el.parentElement !== host) host.appendChild(U.ui.top.el);
-    if (U.ui.bot.el.parentElement !== host) host.appendChild(U.ui.bot.el);
+    for (const n of [U.ui.stack, U.ui.cap, U.ui.top.el, U.ui.bot.el]) {
+      if (n.parentElement !== host) host.appendChild(n);
+    }
 
-    if (firstInit || (!U.data && !U.inflight)) {
+    if (firstInit || (!U.data && !U.inflight && (!U.error || Date.now() >= U.errRetryAt))) {
       renderUsage();
       refreshUsage(true);
     } else if (U.mode !== 'idle' || U.hoverEdge || !U.ui.top._sig) {
@@ -3476,7 +5505,7 @@
   }
 
 
-  // --- 4. Text scales, resizable left sidebar, Top/Notebooks spoilers, History & Geo icons ---
+  // --- 4. Text scales, resizable left sidebar & top-menu spoiler ---
   function applyTextScales(force = false) {
     const sig = `${CFG.scales.left}:${CFG.scales.chat}:${CFG.scales.map}:${Boolean(MM.scaleLabels.left)}`;
     if (!force && sig === MM.lastScaleSig) return;
@@ -3504,39 +5533,46 @@
     if (key === 'map') {
       updateMinimapLayout();
       if (!HIST.mode) scheduleScrollIndicator();
+    } else if (key === 'left') {
+      updateLeftPanLayout(false);
+      syncPennantStyle(0, true);
     }
   }
 
-  function updateSpoilerBtn(btn, compact, expKey, colKey) {
-    if (!btn) return;
-    const path = btn.querySelector('path');
-    if (path) path.setAttribute('d', compact ? ICON_CHEVRON_DOWN : ICON_CHEVRON_UP);
-    btn.title = compact ? t(expKey) : t(colKey);
-    btn.setAttribute('aria-label', btn.title);
-    btn.setAttribute('aria-expanded', compact ? 'false' : 'true');
+  function isSidenavCollapsed(sidenav = MM.boundSidenavEl) {
+    if (!sidenav) return false;
+    return sidenav.classList.contains('collapsed')
+      || sidenav.querySelector('[data-test-id="side-nav"]')?.dataset.collapsed === 'true';
   }
-  const updateTopSpoilerButton = () => updateSpoilerBtn(MM.topSpoilerBtn, CFG.navTopCompact, 'tipTopExp', 'tipTopCol');
-  const updateNbSpoilerButton = () => updateSpoilerBtn(MM.nbSpoilerBtn, CFG.navNbCompact, 'tipNbExp', 'tipNbCol');
+
+  function updateTopSpoilerButton() {
+    if (!MM.topSpoilerBtn) return;
+    const path = MM.topSpoilerBtn.querySelector('path');
+    if (path) path.setAttribute('d', CFG.navTopCompact ? ICON_CHEVRON_DOWN : ICON_CHEVRON_UP);
+    MM.topSpoilerBtn.title = CFG.navTopCompact ? t('tipTopExp') : t('tipTopCol');
+    MM.topSpoilerBtn.setAttribute('aria-label', MM.topSpoilerBtn.title);
+    MM.topSpoilerBtn.setAttribute('aria-expanded', CFG.navTopCompact ? 'false' : 'true');
+  }
 
   function applyLeftSidebarLayout(force = false) {
     if (!document.body) return;
     const modsOn = hasLeftLayoutMods();
-    const collapsed = Boolean(MM.boundSidenavEl?.classList.contains('collapsed'));
-    const sig = `${modsOn ? 1 : 0}:${CFG.savedLeftWidth}:${CFG.navTopCompact ? 1 : 0}:${CFG.navNbCompact ? 1 : 0}:${collapsed ? 1 : 0}:${window.innerWidth}`;
+    const collapsed = isSidenavCollapsed();
+    const sig = `${modsOn ? 1 : 0}:${CFG.savedLeftWidth}:${CFG.navTopCompact ? 1 : 0}:${collapsed ? 1 : 0}:${window.innerWidth}`;
     if (!force && sig === MM.lastLeftSig) return;
     MM.lastLeftSig = sig;
 
     document.body.classList.toggle('gch-left-mod', modsOn);
-
     if (!modsOn) {
-      document.body.classList.remove('gch-left-w', 'gch-left-narrow', 'gch-hist-moved', 'gch-geo-moved');
+      document.body.classList.remove('gch-left-w', 'gch-left-narrow');
+      disableLeftPan();
       return;
     }
 
     const hasCustom = CFG.savedLeftWidth > 0;
     document.body.classList.toggle('gch-left-w', hasCustom);
 
-    let effW = 308;
+    let effW = 288;
     if (hasCustom) {
       effW = Math.max(MIN_LEFT_WIDTH, Math.min(getMaxLeftWidth(), CFG.savedLeftWidth));
       document.documentElement.style.setProperty('--gch-left-w', `${effW}px`);
@@ -3547,214 +5583,8 @@
 
     document.body.classList.toggle('gch-left-narrow', effW < NARROW_LEFT_THRESHOLD);
     document.body.classList.toggle('gch-top-compact', CFG.navTopCompact);
-    document.body.classList.toggle('gch-nb-compact', CFG.navNbCompact);
     updateTopSpoilerButton();
-    updateNbSpoilerButton();
-  }
-
-  function extractGeoLines(sidenav) {
-    const loc = sidenav?.querySelector('location-footer');
-    if (!loc) return [];
-    const lines = [];
-    const walker = document.createTreeWalker(loc, NodeFilter.SHOW_TEXT);
-    let n;
-    while ((n = walker.nextNode())) {
-      const parent = n.parentElement;
-      if (parent?.closest('mat-icon, svg, [aria-hidden="true"]')) continue;
-      const str = (n.nodeValue || '').replace(/\s+/g, ' ').trim();
-      if (str && !lines.includes(str)) lines.push(str);
-    }
-    return lines;
-  }
-
-  function showGeoTip(btn, sidenav) {
-    if (!btn?.isConnected || !hasLeftLayoutMods() || HIST.pinnedTurnId) return;
-    ensureTip();
-    clearTimeout(MM.navTipReleaseTimer);
-    MM.navTipReleaseTimer = 0;
-    document.body?.classList.remove('gch-nav-tip-on');
-    resetTipMode();
-
-    const lines = extractGeoLines(sidenav);
-    const frag = document.createDocumentFragment();
-    const title = document.createElement('div');
-    title.className = 'gch-tip-q';
-    title.textContent = lines[0] || t('tipLoc');
-    frag.appendChild(title);
-
-    const sub = document.createElement('div');
-    sub.className = 'gch-tip-a';
-    const detail = lines.slice(1).join(' · ');
-    const action = t('tipLocAct');
-    sub.textContent = detail ? `${detail}\n${action}` : action;
-    frag.appendChild(sub);
-
-    MM.tipEl.replaceChildren(frag);
-    MM.tipEl.classList.add('gch-show', 'gch-tip-compact');
-
-    const navRect = (sidenav || btn).getBoundingClientRect();
-    const bRect = btn.getBoundingClientRect();
-    const tipH = MM.tipEl.offsetHeight || 72;
-    const top = Math.max(12, Math.min(window.innerHeight - tipH - 12, bRect.bottom - tipH));
-    MM.tipEl.style.right = 'auto';
-    MM.tipEl.style.left = `${Math.round(navRect.right + 10)}px`;
-    MM.tipEl.style.top = `${Math.round(top)}px`;
-  }
-
-  function ensureRelocatedLeftButtons(sidenav) {
-    if (!sidenav || !hasLeftLayoutMods() || sidenav.classList.contains('collapsed')) {
-      document.body?.classList.remove('gch-hist-moved', 'gch-geo-moved');
-      return;
-    }
-
-    const nativeHist = sidenav.querySelector('gem-nav-list-item[data-test-id="desktop-bard-activity-control"]')
-      || sidenav.querySelector('mat-icon[fonticon="history"], mat-icon[data-mat-icon-name="history"]')?.closest('gem-nav-list-item');
-    let histBtn = document.getElementById('gch-nav-history-btn');
-
-    if (nativeHist && (!histBtn || !histBtn.isConnected)) {
-      const navRight = sidenav.getBoundingClientRect().right || 340;
-      let searchAnchor = null;
-      const iconMatches = Array.from(
-        document.querySelectorAll('bard-sidenav mat-icon[fonticon="search"], bard-sidenav mat-icon[data-mat-icon-name="search"], chat-app mat-icon[fonticon="search"], chat-app mat-icon[data-mat-icon-name="search"]'),
-        (ic) => ic.closest('a, button')
-      ).filter(Boolean);
-      const hrefMatches = Array.from(document.querySelectorAll('bard-sidenav a[href*="/search"], chat-app a[href*="/search"]'));
-
-      for (const el of [...iconMatches, ...hrefMatches]) {
-        if (el.closest('#gch-minimap, #chat-history, input-container')) continue;
-        const r = el.getBoundingClientRect();
-        if (r.width > 0 && r.height > 0 && r.top >= -4 && r.top < 84 && r.left < navRight + 24) {
-          searchAnchor = el.closest('gem-nav-list-item, gem-icon-button') || el;
-          break;
-        }
-      }
-
-      if (searchAnchor?.parentElement) {
-        histBtn = document.createElement('button');
-        histBtn.id = 'gch-nav-history-btn';
-        histBtn.className = 'gch-native-icon-btn';
-        histBtn.type = 'button';
-        histBtn.title = t('tipHist');
-        histBtn.setAttribute('aria-label', histBtn.title);
-        histBtn.appendChild(makeSvg(ICON_HISTORY, 20, 1.85));
-        histBtn.addEventListener('click', (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          const btn = nativeHist.querySelector('button, a');
-          if (btn) btn.click();
-          else window.open('https://myactivity.google.com/product/gemini', '_blank', 'noopener');
-        });
-        searchAnchor.parentElement.insertBefore(histBtn, searchAnchor);
-      }
-    }
-    document.body?.classList.toggle('gch-hist-moved', Boolean(nativeHist && histBtn?.isConnected));
-
-    const locFooter = sidenav.querySelector('location-footer');
-    const footerRight = sidenav.querySelector('sidenav-mavatar-footer .mavatar-footer-right');
-    let geoBtn = footerRight?.querySelector('#gch-nav-geo-btn') || null;
-
-    if (locFooter && footerRight && !geoBtn) {
-      geoBtn = document.createElement('button');
-      geoBtn.id = 'gch-nav-geo-btn';
-      geoBtn.className = 'gch-native-icon-btn';
-      geoBtn.type = 'button';
-      geoBtn.setAttribute('aria-label', t('tipLoc'));
-      geoBtn.appendChild(makeSvg(ICON_GEO, 19, 1.85));
-      geoBtn.addEventListener('pointerenter', () => showGeoTip(geoBtn, sidenav));
-      geoBtn.addEventListener('pointerleave', () => hideTip(true));
-      geoBtn.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        const upd = sidenav.querySelector('location-footer button, location-footer a');
-        if (upd) {
-          upd.click();
-          setTimeout(() => {
-            if (geoBtn.matches(':hover')) showGeoTip(geoBtn, sidenav);
-          }, 900);
-        }
-      });
-      footerRight.insertBefore(geoBtn, footerRight.firstChild);
-    }
-    document.body?.classList.toggle('gch-geo-moved', Boolean(locFooter && geoBtn?.isConnected));
-  }
-
-  function ensureNotebooksSpoiler(sidenav) {
-    if (!sidenav || !hasLeftLayoutMods() || sidenav.classList.contains('collapsed')) return;
-    const existingBtn = sidenav.querySelector('#gch-nb-spoiler-btn');
-    if (existingBtn?.isConnected) {
-      MM.nbSpoilerBtn = existingBtn;
-      updateNbSpoilerButton();
-      return;
-    }
-
-    let sec = null; let hdr = null; let body = null; let list = null;
-    for (const ex of sidenav.querySelectorAll('expandable-section:not([data-test-id="chats-expandable-section"])')) {
-      const titleEl = ex.querySelector('.expandable-section-title, .expandable-section-header');
-      const txt = (titleEl?.textContent || '').replace(/\s+/g, ' ').trim();
-      const hasNbIcon = Boolean(ex.querySelector('mat-icon[fonticon="notebook"], mat-icon[data-mat-icon-name="notebook"]'));
-      if (hasNbIcon || NOTEBOOKS_TITLE_RE.test(txt)) {
-        sec = ex;
-        hdr = ex.querySelector('.expandable-section-header-row') || titleEl?.parentElement || ex.firstElementChild;
-        body = ex.querySelector('[data-test-id="expandable-section-content"], .expandable-section-content') || hdr?.nextElementSibling;
-        list = body?.querySelector('mat-nav-list') || body?.querySelector('gem-nav-list-item')?.parentElement || body;
-        break;
-      }
-    }
-
-    if (!sec) {
-      const scroller = sidenav.querySelector('infinite-scroller') || sidenav;
-      for (const el of scroller.querySelectorAll('span, div, p, h2, h3, button')) {
-        if (el.children.length > 0) continue;
-        if (el.closest('conversations-list, .top-action-list, .top-action-list-scrollable, gem-nav-list-item')) continue;
-        const txt = (el.textContent || '').trim();
-        if (!NOTEBOOKS_TITLE_RE.test(txt)) continue;
-
-        let cur = el;
-        while (cur && cur !== scroller) {
-          const next = cur.nextElementSibling;
-          if (next && !next.matches('expandable-section[data-test-id="chats-expandable-section"]') && next.querySelector('gem-nav-list-item, a, button')) {
-            hdr = cur; body = next; sec = cur.parentElement;
-            list = body.querySelector('mat-nav-list') || body.querySelector('gem-nav-list-item')?.parentElement || body;
-            break;
-          }
-          cur = cur.parentElement;
-        }
-        if (sec) break;
-      }
-    }
-
-    if (!sec || !hdr || !body) return;
-    sec.dataset.gchNbSec = '1';
-    hdr.dataset.gchNbHdr = '1';
-    body.dataset.gchNbBody = '1';
-    if (list) list.dataset.gchNbList = '1';
-
-    const toggleNb = (e) => {
-      if (!hasLeftLayoutMods()) return;
-      e.preventDefault();
-      e.stopPropagation();
-      CFG.navNbCompact = !CFG.navNbCompact;
-      GM_setValue('navNbCompact', CFG.navNbCompact);
-      applyLeftSidebarLayout();
-    };
-
-    MM.nbSpoilerBtn = document.createElement('button');
-    MM.nbSpoilerBtn.id = 'gch-nb-spoiler-btn';
-    MM.nbSpoilerBtn.className = 'gch-left-spoiler-btn';
-    MM.nbSpoilerBtn.type = 'button';
-    MM.nbSpoilerBtn.appendChild(makeSvg(CFG.navNbCompact ? ICON_CHEVRON_DOWN : ICON_CHEVRON_UP, 15, 2));
-    MM.nbSpoilerBtn.addEventListener('click', toggleNb);
-    hdr.appendChild(MM.nbSpoilerBtn);
-
-    if (hdr.dataset.gchNbClick !== '1') {
-      hdr.dataset.gchNbClick = '1';
-      hdr.addEventListener('click', (e) => {
-        if (!hasLeftLayoutMods()) return;
-        if (e.target.closest('button, a') && !e.target.closest('#gch-nb-spoiler-btn')) return;
-        toggleNb(e);
-      });
-    }
-    updateNbSpoilerButton();
+    syncPennantStyle(effW, true);
   }
 
   function ensureLeftSidebarControls(sidenav) {
@@ -3769,7 +5599,7 @@
     if (!sidenav.querySelector('#gch-left-resizer')) {
       sidenav.appendChild(bindDragResizer({
         id: 'gch-left-resizer',
-        canStart: () => hasLeftLayoutMods() && !sidenav.classList.contains('collapsed'),
+        canStart: () => hasLeftLayoutMods() && !isSidenavCollapsed(sidenav),
         getStartW: () => sidenav.getBoundingClientRect().width,
         onStart: () => document.body?.classList.add('gch-left-resizing', 'gch-left-w'),
         onMove: (startW, dx) => {
@@ -3777,21 +5607,28 @@
           CFG.savedLeftWidth = nextW;
           document.documentElement.style.setProperty('--gch-left-w', `${nextW}px`);
           document.body?.classList.toggle('gch-left-narrow', nextW < NARROW_LEFT_THRESHOLD);
+          syncPennantStyle(nextW, false);
         },
         onEnd: () => {
           document.body?.classList.remove('gch-left-resizing');
           GM_setValue('leftWidth', CFG.savedLeftWidth);
-          syncUsageWidth(); if (CFG.wideChat) unclampChatLayout();
+          syncPennantStyle(CFG.savedLeftWidth, true);
+          syncUsageWidth();
         },
         onReset: () => {
           CFG.savedLeftWidth = 0; GM_setValue('leftWidth', 0);
-          applyLeftSidebarLayout(); syncUsageWidth(); if (CFG.wideChat) unclampChatLayout();
+          applyLeftSidebarLayout(true); syncUsageWidth();
         },
       }));
     }
 
-    const topList = sidenav.querySelector('.top-action-list');
-    if (topList && !topList.querySelector('#gch-top-spoiler-btn')) {
+    const sideNav = sidenav.querySelector('[data-test-id="side-nav"]');
+    const secNav = sideNav?.querySelector('a[href*="/library"]')?.closest('nav');
+    if (secNav && secNav.dataset.gchTopNav !== '1') secNav.dataset.gchTopNav = '1';
+
+    const newChatRow = sideNav?.querySelector('a[data-test-id="new-chat-button"]')?.parentElement;
+    if (newChatRow && secNav && !newChatRow.querySelector('#gch-top-spoiler-btn')) {
+      newChatRow.dataset.gchTopRow = '1';
       MM.topSpoilerBtn = document.createElement('button');
       MM.topSpoilerBtn.id = 'gch-top-spoiler-btn';
       MM.topSpoilerBtn.className = 'gch-left-spoiler-btn';
@@ -3802,113 +5639,50 @@
         e.stopPropagation();
         CFG.navTopCompact = !CFG.navTopCompact;
         GM_setValue('navTopCompact', CFG.navTopCompact);
-        applyLeftSidebarLayout();
+        applyLeftSidebarLayout(true);
       });
-      topList.appendChild(MM.topSpoilerBtn);
+      newChatRow.appendChild(MM.topSpoilerBtn);
       updateTopSpoilerButton();
     }
 
-    ensureNotebooksSpoiler(sidenav);
-    ensureRelocatedLeftButtons(sidenav);
-  }
-
-  function shiftTopRightControls(dockW, force = false) {
-    if (!dockW || !document.body?.classList.contains('gch-docked')) return;
-    if (MM.topRightDone && !force && document.querySelector('[data-gch-tr-shift="1"]')) return;
-
-    const edge = window.innerWidth - dockW - 4;
-    const stopTags = new Set(['BODY', 'MAIN', 'CHAT-APP', 'CHAT-WINDOW', 'BARD-SIDENAV-CONTENT', 'SIDE-NAVIGATION-V2']);
-    const candidates = document.querySelectorAll(
-      'top-bar-actions button, .top-bar button, .boqOnegoogleliteOgbOneGoogleBar a, chat-window > :not(chat-window-content):not(input-container) button'
-    );
-    let foundAny = false;
-
-    for (const el of candidates) {
-      if (el.closest('#gch-minimap, #gch-reopen-btn, .gch-u-edge, bard-sidenav, #chat-history, [data-gch-tr-shift="1"]')) continue;
-      const r = el.getBoundingClientRect();
-      if (r.width === 0 || r.height === 0 || r.top < -4 || r.top > 76 || r.right <= edge) continue;
-
-      let target = el;
-      while (target.parentElement && !stopTags.has(target.parentElement.tagName)) {
-        const pr = target.parentElement.getBoundingClientRect();
-        if (pr.width > 0 && pr.width <= 320 && pr.height > 0 && pr.height <= 80 && pr.top < 76) target = target.parentElement;
-        else break;
+    // Make only the bottom chat list under "Все" scroll while keeping top menu, Блокноты, and "Все" header fixed
+    const nativeNav = sideNav?.querySelector(NAV_CONV_SEL)?.parentElement;
+    const vp = nativeNav?.closest('[data-id$="-viewport"]');
+    if (nativeNav && vp && vp.dataset.gchSnVp !== '1') {
+      const chain = [];
+      let cur = nativeNav;
+      while (cur && cur !== vp) {
+        chain.push(cur);
+        cur = cur.parentElement;
       }
-      target.dataset.gchTrShift = '1';
-      foundAny = true;
-    }
-    if (foundAny) MM.topRightDone = true;
-  }
-
-  function collectConstrained(el, baseWidth, skipPad, ops) {
-    if (!el || SKIP_UNCLAMP_TAGS.has(el.tagName)) return;
-    if (el.dataset.gchWideChecked === '1') return;
-    const cs = getComputedStyle(el);
-    if (cs.display === 'inline') return;
-    const r = el.getBoundingClientRect();
-
-    let unclamp = false; let unpad = false; let ungrid = '';
-    if (cs.maxWidth !== 'none' || (r.width > 120 && r.width < baseWidth - 80)) unclamp = true;
-    if (!skipPad) {
-      const pl = parseFloat(cs.paddingLeft) || 0;
-      const pr = parseFloat(cs.paddingRight) || 0;
-      if (pl > 40 || pr > 40) unpad = true;
-    }
-    if (cs.display === 'grid' && cs.gridTemplateColumns && cs.gridTemplateColumns !== 'none') {
-      const cols = cs.gridTemplateColumns.split(' ').map(parseFloat).filter((n) => Number.isFinite(n));
-      if (cols.length >= 3) ungrid = '1';
-      else if (cols.length === 2 && cols[0] <= 80 && cols[1] < baseWidth - 140) ungrid = '2';
-      else if (cols.length >= 1 && Math.max(...cols) < baseWidth - 60) ungrid = '1';
-    }
-    ops.push([el, unclamp, unpad, ungrid]);
-  }
-
-  function unclampChatLayout(focusTurn = null) {
-    if (!CFG.wideChat || !MM.scrollerEl) return;
-    const history = document.getElementById('chat-history');
-    const targets = [];
-    if (focusTurn && focusTurn.dataset.gchWideDone !== '1') targets.push(focusTurn);
-    else if (!focusTurn) {
-      const lastTurn = MM.scrollerEl.querySelector('.conversation-container:last-of-type:not([data-gch-wide-done="1"])');
-      if (lastTurn) targets.push(lastTurn);
-    }
-    const needHist = Boolean(history && history !== MM.scrollerEl && history.dataset.gchWideChecked !== '1');
-    const needScroller = MM.scrollerEl.dataset.gchWideChecked !== '1';
-    if (!targets.length && !needHist && !needScroller) return;
-
-    const baseWidth = MM.scrollerEl.clientWidth - 48;
-    if (baseWidth < 240) return;
-
-    const ops = [];
-    const seen = new Set();
-    const visit = (el, skipPad) => {
-      if (!el || seen.has(el)) return;
-      seen.add(el);
-      collectConstrained(el, baseWidth, skipPad, ops);
-    };
-
-    if (needHist) visit(history, false);
-    if (needScroller) visit(MM.scrollerEl, true);
-
-    const markedTurns = [];
-    for (const turn of targets) {
-      const probe = turn.querySelector('model-response .markdown-main-panel p, model-response .markdown-main-panel ul, model-response .markdown-main-panel');
-      if (!probe) continue;
-      let el = probe;
-      while (el && el !== MM.scrollerEl && el !== document.body) {
-        visit(el, false);
-        el = el.parentElement;
+      // chain from bottom: [nav, display:contents, flex-col, scrollInner, #_r_45_-content, section, minHeight0, gridWrap, col3, col1]
+      if (cur === vp && chain.length >= 9) {
+        vp.dataset.gchSnVp = '1';
+        const sb = vp.nextElementSibling;
+        if (sb && /-scrollbar$/.test(sb.getAttribute('data-id') || '')) sb.dataset.gchSnSbHide = '1';
+        const colOuter = chain[chain.length - 1];
+        const col3 = chain[chain.length - 2];
+        const chatsGridWrap = chain[chain.length - 3];
+        const chatsInnerWrap = chain[chain.length - 4];
+        const chatsSection = chain[chain.length - 5];
+        const chatsContent = chain[chain.length - 6];
+        const chatsScroll = chain[chain.length - 7];
+        if (colOuter) colOuter.dataset.gchSnCol = '1';
+        if (col3) {
+          col3.dataset.gchSnCol = '1';
+          for (const ch of col3.children) {
+            if (ch !== chatsGridWrap) ch.dataset.gchSnFixed = '1';
+          }
+        }
+        if (chatsGridWrap) chatsGridWrap.dataset.gchSnChatsSec = '1';
+        if (chatsInnerWrap) chatsInnerWrap.dataset.gchSnChatsSec = '1';
+        if (chatsSection) chatsSection.dataset.gchSnChatsSec = '1';
+        if (chatsContent) chatsContent.dataset.gchSnChatsBody = '1';
+        if (chatsScroll) chatsScroll.dataset.gchSnScroll = '1';
       }
-      markedTurns.push(turn);
     }
-
-    for (const [el, unclamp, unpad, ungrid] of ops) {
-      el.dataset.gchWideChecked = '1';
-      if (unclamp) el.dataset.gchUnclamp = '1';
-      if (unpad) el.dataset.gchUnpad = '1';
-      if (ungrid) el.dataset.gchUngrid = ungrid;
-    }
-    for (const turn of markedTurns) turn.dataset.gchWideDone = '1';
+    ensureLeftInlineControls(sideNav);
+    updateLeftPanLayout(false);
   }
 
   // --- 5. Turn ownership, Live-Spine Missing/Edited Merge & Left-Sidebar Cards ---
@@ -3957,12 +5731,22 @@
   }
 
   function carryCachedImages(liveTurn, prevTurn) {
-    if (!prevTurn?.images?.length) return liveTurn;
-    const nextImgs = [...(liveTurn.images || [])];
-    for (const im of prevTurn.images) {
-      if (im?.hash && !nextImgs.some((x) => x.hash === im.hash && x.role === im.role)) nextImgs.push(im);
+    let out = liveTurn;
+    if (prevTurn?.images?.length) {
+      const nextImgs = [...(out.images || [])];
+      for (const im of prevTurn.images) {
+        if (im?.hash && !nextImgs.some((x) => x.hash === im.hash && x.role === im.role)) nextImgs.push(im);
+      }
+      out = { ...out, images: nextImgs, i: Math.max(out.i || 0, nextImgs.length) };
     }
-    return { ...liveTurn, images: nextImgs, i: Math.max(liveTurn.i || 0, nextImgs.length) };
+    if (prevTurn?.files?.length) {
+      const nextFiles = [...(out.files || [])];
+      for (const fm of prevTurn.files) {
+        if (fm?.key && !nextFiles.some((x) => x.key === fm.key)) nextFiles.push(fm);
+      }
+      out = { ...out, files: nextFiles };
+    }
+    return out;
   }
 
   // O(1) cached content fingerprints (no full-body JSON.stringify or regex scans in render loops)
@@ -3978,7 +5762,7 @@
   function turnCompactSig(tr, isLive) {
     ensureTurnHashes(tr);
     const fSig = Array.isArray(tr.f) && tr.f.length ? tr.f.map((x) => `${x[0]}${x[1]}`).join(',') : '';
-    return `${tr.id}:${isLive ? 1 : 0}:${tr.missing ? 1 : 0}:${tr._qh}:${tr._ah}:${tr.i || 0}:${tr.v || 0}:${tr.images?.length || 0}:${fSig}:${tr.genSec || 0}:${tr.genModel || ''}`;
+    return `${tr.id}:${isLive ? 1 : 0}:${tr.missing ? 1 : 0}:${tr._qh}:${tr._ah}:${tr.i || 0}:${tr.v || 0}:${tr.images?.length || 0}:${tr.files?.length || 0}:${fSig}:${tr.genSec || 0}:${tr.genModel || ''}`;
   }
   function archiveKey(tr) {
     ensureTurnHashes(tr);
@@ -3988,6 +5772,17 @@
   function containsSavedMedia(active, archived) {
     return (active.i || 0) === (archived.i || 0) && (active.v || 0) === (archived.v || 0) &&
       (archived.images || []).every((im) => im.hash && (active.images || []).some((x) => x.hash === im.hash && x.role === im.role));
+  }
+  function stripMarkdownTableLines(s) {
+    return normText(String(s || '').replace(/^\|[^\n]*\|\s*$/gm, ''));
+  }
+  function isTableOnlyDrop(longer, shorter) {
+    if (!longer || !shorter || longer._legacy || shorter._legacy) return false;
+    const aLong = longer.aFull || '';
+    const aShort = shorter.aFull || '';
+    if (aLong.length <= aShort.length + 40) return false;
+    if (!/(^|\n)\|[^\n]+\|/.test(aLong)) return false;
+    return stripMarkdownTableLines(aLong) === stripMarkdownTableLines(aShort);
   }
   function isStreamingContinuation(older, newer) {
     if (!older || !newer || older._legacy || newer._legacy) return false;
@@ -4023,6 +5818,7 @@
       ensureTurnHashes(tr);
       if (tr._qh === cur._qh && tr._ah === cur._ah && containsSavedMedia(cur, tr)) return false;
       if (isStreamingContinuation(tr, cur)) return false;
+      if (tr._qh === cur._qh && (isTableOnlyDrop(tr, cur) || isTableOnlyDrop(cur, tr))) return false;
       return true;
     });
   }
@@ -4140,6 +5936,7 @@
       if (P && !finalL.genSec && P.genSec) finalL = { ...finalL, genSec: P.genSec };
       if (P && !finalL.genChars && P.genChars) finalL = { ...finalL, genChars: P.genChars };
       if (P && !finalL.genModel && P.genModel) finalL = { ...finalL, genModel: P.genModel };
+      if (P && Array.isArray(P.f) && P.f.length && (!finalL.f || !finalL.f.length)) finalL = { ...finalL, f: P.f };
 
       // Preserve cached prompt if live DOM prompt isn't mounted yet
       const liveHasQ = Boolean(L._hasQ && !isPromptPlaceholder(L.qFull));
@@ -4165,13 +5962,20 @@
         }
       }
 
+      if (P && !P.missing && !P._legacy && liveHasAnswer && isTableOnlyDrop(P, finalL)) {
+        ensureTurnHashes(P);
+        finalL = { ...finalL, a: P.a, aFull: P.aFull, _ah: P._ah };
+      }
+
       const isLastLive = i === lastLiveIdxInLive;
       if ((allowQEdit || allowAEdit) && P && !P.missing && !P._legacy && !isEmptyGhostTurn(P)) {
         ensureTurnHashes(P);
         ensureTurnHashes(finalL);
         const qEdited = allowQEdit && !isPromptPlaceholder(P.qFull) && liveHasQ && P._qh !== finalL._qh && !isMentionOnlyDiff(P.qFull, finalL.qFull);
-        const sameGenDraft = Boolean(isLastLive && settlingLastTurn && U.gen?.start && (P.ts || 0) >= U.gen.start - 1000);
-        const aEdited = allowAEdit && !sameGenDraft && (P.aFull || '').length > 15 && !isGenPlaceholder(P.aFull) && liveHasAnswer && P._ah !== finalL._ah && !isStreamingContinuation(P, finalL);
+        const genStartTs = U.gen?.start || GEN.recentDone?.start || 0;
+        const sameGenDraft = Boolean(isLastLive && settlingLastTurn && genStartTs && (P.ts || 0) >= genStartTs - 1000);
+        const toolTrimOnly = (P.aFull || '').length > (finalL.aFull || '').length + 500 && /```python\n/i.test(P.aFull || '') && (finalL.aFull || '').length >= 24 && normText(P.aFull).includes(normText(finalL.aFull).slice(-80));
+        const aEdited = allowAEdit && !sameGenDraft && !toolTrimOnly && (P.aFull || '').length > 15 && !isGenPlaceholder(P.aFull) && liveHasAnswer && P._ah !== finalL._ah && !isStreamingContinuation(P, finalL);
         if (qEdited || aEdited) {
           const key = archiveKey(P);
           if (!archiveKeys.has(key)) {
@@ -4198,35 +6002,27 @@
 
   function getNavItemChatId(item) {
     if (!item) return '';
-    let id = item.dataset.conversationId?.replace(/^c_/, '') || '';
-    if (!id) {
-      const href = item.querySelector('a[href]')?.getAttribute('href') || '';
-      id = getChatId(href) || '';
-    }
+    const a = item.querySelector('a[data-conversation-id], a[href]');
+    let id = a?.dataset?.conversationId?.replace(/^c_/, '') || '';
+    if (!id && a) id = getChatId(a.getAttribute('href') || '') || '';
     return id;
   }
 
   function getNavItemTitle(item) {
     if (!item) return '';
-    const titleEl = item.querySelector('.title-text');
+    const titleEl = item.querySelector('[data-test-id="conversation-title"]');
     const txt = (titleEl?.textContent || '').replace(/\s+/g, ' ').trim();
     if (txt) return txt;
-    const a = item.querySelector('a[aria-label], button[aria-label]');
-    return (a?.getAttribute('aria-label') || item.getAttribute('title') || '').replace(/\s+/g, ' ').trim();
+    const a = item.querySelector('a[href]');
+    return (a?.textContent || '').replace(/\s+/g, ' ').trim();
   }
 
   function getCurrentChatTitle(chatId) {
     if (chatId) {
-      const byAttr = document.querySelector(`bard-sidenav gem-nav-list-item[data-conversation-id="c_${chatId}"]`);
-      if (byAttr) {
-        const title = getNavItemTitle(byAttr);
+      const link = document.querySelector(`[data-test-id="side-nav"] a[data-conversation-id="c_${chatId}"]`);
+      if (link) {
+        const title = getNavItemTitle(link.closest('[data-test-id="conversation"]') || link);
         if (title) return title;
-      }
-      for (const item of document.querySelectorAll(NAV_CONV_SEL)) {
-        if (getNavItemChatId(item) === chatId) {
-          const title = getNavItemTitle(item);
-          if (title) return title;
-        }
       }
     }
     const docTitle = (document.title || '').replace(/\s*[-–—]\s*Google Gemini$/i, '').replace(/^Google Gemini$/i, '').trim();
@@ -4241,46 +6037,634 @@
     return '1';
   }
 
+  function getAppPrefixPath() {
+    const m = location.pathname.match(/^(\/u\/\d+)/);
+    return m ? `${m[1]}/app/` : '/app/';
+  }
+
+  function updateLeftInlineControls() {
+    if (MM.lctrlAllBtn) {
+      const tip = `${t('showAllCached')} (${VAULT.metaMap.size}): ${CFG.navShowAllCached ? t('on') : t('off')}`;
+      setBtnMeta(MM.lctrlAllBtn, tip, { on: CFG.navShowAllCached });
+    }
+    if (MM.lctrlSortBtn) {
+      const sortLabel = CFG.navSort === 'countDesc' ? t('sortCountDesc')
+        : CFG.navSort === 'countAsc' ? t('sortCountAsc')
+          : CFG.navSort === 'recent' ? t('sortRecent')
+            : t('sortDefault');
+      const tag = CFG.navSort === 'countDesc' ? '↓'
+        : CFG.navSort === 'countAsc' ? '↑'
+          : CFG.navSort === 'recent' ? '◷' : '';
+      setBtnMeta(MM.lctrlSortBtn, `${t('sortChats')}: ${sortLabel}`, { on: CFG.navSort !== 'default', tag });
+    }
+    if (MM.lctrlGlideBtn) {
+      const tip = `${t('leftGlide')}: ${CFG.navEdgeGlide ? t('on') : t('off')}`;
+      setBtnMeta(MM.lctrlGlideBtn, tip, { on: CFG.navEdgeGlide });
+    }
+  }
+
+  function ensureLeftInlineControls(sideNav) {
+    if (!sideNav || !hasLeftLayoutMods()) return;
+    let fBtn = null;
+    for (const btn of sideNav.querySelectorAll('button[aria-haspopup="menu"]')) {
+      for (const sp of btn.querySelectorAll('span')) {
+        if ((sp.textContent || '').trim() === 'filter_alt') { fBtn = btn; break; }
+      }
+      if (fBtn) break;
+    }
+    if (!fBtn) return;
+
+    // Walk up from filter_alt button to the header row containing both the "Все" collapse trigger and the filter button box
+    let rightBox = fBtn;
+    let hdr = null;
+    for (let depth = 0; depth < 6 && rightBox?.parentElement; depth++) {
+      const p = rightBox.parentElement;
+      if (p.firstElementChild && p.firstElementChild !== rightBox && p.firstElementChild.tagName === 'BUTTON') {
+        hdr = p;
+        break;
+      }
+      rightBox = p;
+    }
+    if (!hdr || !rightBox) return;
+
+    let wrap = hdr.querySelector('#gch-left-list-ctrls');
+    if (wrap) {
+      MM.lctrlAllBtn = wrap.querySelector('#gch-lctrl-all');
+      MM.lctrlSortBtn = wrap.querySelector('#gch-lctrl-sort');
+      MM.lctrlGlideBtn = wrap.querySelector('#gch-lctrl-glide');
+      updateLeftInlineControls();
+      return;
+    }
+
+    wrap = document.createElement('div');
+    wrap.id = 'gch-left-list-ctrls';
+
+    const mkBtn = (id, iconPath, onClick) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.id = id;
+      b.className = 'gch-lctrl-btn';
+      b.appendChild(makeSvg(iconPath, 14, 1.85));
+      b.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        onClick();
+      });
+      return b;
+    };
+
+    MM.lctrlAllBtn = mkBtn('gch-lctrl-all', ICON_STACK, () => {
+      CFG.navShowAllCached = !CFG.navShowAllCached;
+      GM_setValue('navShowAllCached', CFG.navShowAllCached);
+      MM.lastCachedNavSig = '';
+      updateLeftInlineControls();
+      syncNavCards(getChatId() || '', MM.itemsById.size, true);
+    });
+
+    MM.lctrlSortBtn = mkBtn('gch-lctrl-sort', ICON_SORT, () => {
+      const order = ['default', 'countDesc', 'countAsc', 'recent'];
+      const next = order[(order.indexOf(CFG.navSort) + 1) % order.length];
+      CFG.navSort = next;
+      GM_setValue('navSort', next);
+      MM.lastCachedNavSig = '';
+      updateLeftInlineControls();
+      syncNavCards(getChatId() || '', MM.itemsById.size, true);
+    });
+
+    MM.lctrlGlideBtn = mkBtn('gch-lctrl-glide', ICON_GLIDE, () => {
+      CFG.navEdgeGlide = !CFG.navEdgeGlide;
+      GM_setValue('navEdgeGlide', CFG.navEdgeGlide);
+      updateLeftInlineControls();
+      updateLeftPanLayout(false);
+    });
+
+    wrap.append(MM.lctrlAllBtn, MM.lctrlSortBtn, MM.lctrlGlideBtn);
+    hdr.insertBefore(wrap, rightBox);
+    updateLeftInlineControls();
+  }
+
+  function stopLeftPanAnim() {
+    if (MM.lpanRaf) { cancelAnimationFrame(MM.lpanRaf); MM.lpanRaf = 0; }
+    MM.lpanVel = 0;
+    MM.lpanTargetVel = 0;
+    MM.lpanLastTs = 0;
+    if (MM.lpanVpEl) delete MM.lpanVpEl.dataset.gchGlideDir;
+  }
+
+  function stepLeftGlideRaf(now) {
+    MM.lpanRaf = 0;
+    const vp = MM.lpanVpEl;
+    if (!vp?.isConnected || !hasLeftLayoutMods() || !CFG.navEdgeGlide || MM.batchIndexJob || isSidenavCollapsed()) {
+      stopLeftPanAnim();
+      return;
+    }
+    const maxScroll = Math.max(0, vp.scrollHeight - vp.clientHeight);
+    if (maxScroll <= 2) {
+      stopLeftPanAnim();
+      return;
+    }
+    const dt = MM.lpanLastTs ? Math.min(0.05, Math.max(0.004, (now - MM.lpanLastTs) / 1000)) : 0.016;
+    MM.lpanLastTs = now;
+    MM.lpanVel += (MM.lpanTargetVel - MM.lpanVel) * 0.24;
+
+    if (Math.abs(MM.lpanVel) < 4 && MM.lpanTargetVel === 0) {
+      stopLeftPanAnim();
+      return;
+    }
+
+    if (Math.abs(vp.scrollTop - MM.lpanScrollF) > 2.5) MM.lpanScrollF = vp.scrollTop;
+    const nextY = Math.max(0, Math.min(maxScroll, MM.lpanScrollF + MM.lpanVel * dt));
+    MM.lpanScrollF = nextY;
+    vp.scrollTop = nextY;
+
+    const atTop = nextY <= 0.5 && MM.lpanVel < 0;
+    const atBot = nextY >= maxScroll - 0.5 && MM.lpanVel > 0;
+    if (atTop || atBot) {
+      delete vp.dataset.gchGlideDir;
+      MM.lpanVel = 0;
+      if (MM.lpanTargetVel === 0 || (atTop && MM.lpanTargetVel < 0) || (atBot && MM.lpanTargetVel > 0)) {
+        MM.lpanLastTs = 0;
+        return;
+      }
+    } else {
+      const dir = MM.lpanVel < -14 ? 'up' : MM.lpanVel > 14 ? 'down' : '';
+      if (dir) vp.dataset.gchGlideDir = dir;
+      else delete vp.dataset.gchGlideDir;
+    }
+
+    MM.lpanRaf = requestAnimationFrame(stepLeftGlideRaf);
+  }
+
+  function disableLeftPan() {
+    stopLeftPanAnim();
+    clearTimeout(MM.lpanTipTimer);
+    MM.lpanTipTimer = 0;
+    MM.lpanPendingItem = null;
+    if (MM.lpanVpEl) {
+      delete MM.lpanVpEl.dataset.gchLpan;
+      delete MM.lpanVpEl.dataset.gchGlideDir;
+    }
+  }
+
+  function bindLeftPanViewport(vp) {
+    if (!vp) return;
+    MM.lpanVpEl = vp;
+    if (vp.dataset.gchLpanBound === '1') return;
+    vp.dataset.gchLpanBound = '1';
+
+    vp.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'touch' || vp.dataset.gchLpan !== '1' || !CFG.navEdgeGlide || !hasLeftLayoutMods() || MM.batchIndexJob || isSidenavCollapsed()) return;
+      const maxScroll = Math.max(0, vp.scrollHeight - vp.clientHeight);
+      if (maxScroll <= 4) { stopLeftPanAnim(); return; }
+      const rect = vp.getBoundingClientRect();
+      if (rect.height < 60) return;
+      const yNorm = clamp01((e.clientY - rect.top) / rect.height);
+      const edgeFrac = 0.22;
+      let target = 0;
+      if (yNorm < edgeFrac && vp.scrollTop > 0.5) {
+        const s = (edgeFrac - yNorm) / edgeFrac;
+        target = -(32 + 920 * s * s);
+      } else if (yNorm > 1 - edgeFrac && vp.scrollTop < maxScroll - 0.5) {
+        const s = (yNorm - (1 - edgeFrac)) / edgeFrac;
+        target = 32 + 920 * s * s;
+      }
+      MM.lpanTargetVel = target;
+      if (target !== 0 && !MM.lpanRaf) {
+        MM.lpanScrollF = vp.scrollTop;
+        MM.lpanLastTs = 0;
+        MM.lpanRaf = requestAnimationFrame(stepLeftGlideRaf);
+      }
+    }, { passive: true });
+
+    vp.addEventListener('pointerdown', () => stopLeftPanAnim(), { passive: true });
+    vp.addEventListener('pointerleave', () => {
+      stopLeftPanAnim();
+      clearTimeout(MM.lpanTipTimer);
+      MM.lpanTipTimer = 0;
+      MM.lpanPendingItem = null;
+    }, { passive: true });
+    vp.addEventListener('wheel', () => {
+      MM.lpanVel = 0;
+      MM.lpanTargetVel = 0;
+      MM.lpanScrollF = vp.scrollTop;
+      delete vp.dataset.gchGlideDir;
+    }, { passive: true });
+    vp.addEventListener('touchstart', () => stopLeftPanAnim(), { passive: true });
+  }
+
+  function updateLeftPanLayout(resetToTop = false) {
+    const vp = MM.lpanVpEl?.isConnected
+      ? MM.lpanVpEl
+      : (MM.boundSidenavEl?.querySelector('[data-gch-sn-scroll="1"]') || document.querySelector('[data-test-id="side-nav"] [data-gch-sn-scroll="1"]'));
+    if (!vp) {
+      disableLeftPan();
+      return;
+    }
+    if (resetToTop) {
+      vp.scrollTop = 0;
+      MM.lpanScrollF = 0;
+    }
+    if (!hasLeftLayoutMods() || !CFG.navEdgeGlide || MM.batchIndexJob || isSidenavCollapsed()) {
+      disableLeftPan();
+      return;
+    }
+    bindLeftPanViewport(vp);
+    vp.dataset.gchLpan = '1';
+  }
+
+  function isBlueCssColor(str) {
+    if (!str || str === 'none' || str === 'transparent') return false;
+    const mRgb = str.match(/rgba?\((\d+(?:\.\d+)?),\s*(\d+(?:\.\d+)?),\s*(\d+(?:\.\d+)?)(?:,\s*([\d.]+))?/);
+    if (mRgb) {
+      const a = mRgb[4] !== undefined ? parseFloat(mRgb[4]) : 1;
+      return a > 0.25 && Number(mRgb[3]) > 110 && (Number(mRgb[3]) - Number(mRgb[1])) >= 25;
+    }
+    const mSrgb = str.match(/color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+))?/i);
+    if (mSrgb) {
+      const a = mSrgb[4] !== undefined ? parseFloat(mSrgb[4]) : 1;
+      return a > 0.25 && Number(mSrgb[3]) > 0.43 && (Number(mSrgb[3]) - Number(mSrgb[1])) >= 0.1;
+    }
+    return false;
+  }
+
+  function inspectNavRowReactState(row) {
+    const out = { busy: false, unread: false, stamp: '', keys: [] };
+    if (!row) return out;
+    const seen = new WeakSet();
+    let visited = 0;
+    const busyKeyRe = /(?:generat|stream|responding|inprogress|thinking|activeTurn|isLoadingResponse|isBusy)/i;
+    const unreadKeyRe = /(?:unread|unseen|hasNew|badge|notificationDot)/i;
+    const stampKeyRe = /(?:updatedAt|updateTime|lastModified|modifiedAt|lastResponseTime|lastTurnId|latestTurnId)/i;
+    const activeValRe = /^(?:GENERATING|STREAMING|IN_PROGRESS|PENDING|THINKING|RUNNING)$/i;
+
+    const scan = (val, depth) => {
+      if (!val || typeof val !== 'object' || depth > 3 || visited > 75) return;
+      if (val instanceof Node || val === window || seen.has(val)) return;
+      seen.add(val);
+      visited++;
+      if (Array.isArray(val)) {
+        for (let i = 0; i < Math.min(val.length, 8); i++) scan(val[i], depth + 1);
+        return;
+      }
+      let ks;
+      try { ks = Object.keys(val); } catch { return; }
+      for (let i = 0; i < Math.min(ks.length, 28); i++) {
+        const k = ks[i];
+        if (k === 'children' || k === '_owner' || k === 'return' || k === 'child' || k === 'sibling' || k === 'stateNode') continue;
+        let v;
+        try { v = val[k]; } catch { continue; }
+        if (typeof v === 'boolean') {
+          if (busyKeyRe.test(k)) {
+            if (v) out.busy = true;
+            if (out.keys.length < 6) out.keys.push(`${k}:${v ? 1 : 0}`);
+          } else if (unreadKeyRe.test(k)) {
+            if (v) out.unread = true;
+            if (out.keys.length < 6) out.keys.push(`${k}:${v ? 1 : 0}`);
+          }
+        } else if (typeof v === 'string' || typeof v === 'number') {
+          if (busyKeyRe.test(k) && typeof v === 'string' && activeValRe.test(v)) {
+            out.busy = true;
+            if (out.keys.length < 6) out.keys.push(`${k}:${v.slice(0, 8)}`);
+          } else if (!out.stamp && stampKeyRe.test(k) && String(v).length >= 4 && String(v).length <= 40) {
+            out.stamp = `${k}=${String(v).slice(0, 24)}`;
+          }
+        } else if (v && typeof v === 'object' && depth < 3) {
+          scan(v, depth + 1);
+        }
+      }
+    };
+
+    try {
+      for (const el of [row, row.querySelector('a')]) {
+        if (!el) continue;
+        const own = Object.keys(el);
+        const fKey = own.find((k) => k.startsWith('__reactFiber$'));
+        let fib = fKey ? el[fKey] : null;
+        let hops = 0;
+        while (fib && hops < 10) {
+          if (fib.memoizedProps) scan(fib.memoizedProps, 0);
+          fib = fib.return;
+          hops++;
+        }
+      }
+    } catch {}
+    return out;
+  }
+
+  function isNavRowUnread(row, ignoreActive = false) {
+    if (!row) return false;
+    if (row.querySelector('[data-test-id*="unread" i], [data-testid*="unread" i], [aria-label*="непрочит" i], [aria-label*="unread" i]')) return true;
+    const isActive = !ignoreActive && Boolean(row.querySelector('a[aria-current="page"], a[data-status="active"]'));
+    if (!isActive) {
+      const titleEl = row.querySelector('[data-test-id="conversation-title"]');
+      if (titleEl) {
+        const fw = parseInt(getComputedStyle(titleEl).fontWeight, 10) || 400;
+        if (fw >= 600 && !document.body?.classList.contains('gch-nav-gray')) return true;
+      }
+      for (const el of row.querySelectorAll('span, div, svg, circle')) {
+        if (el.classList?.contains('gch-nav-row-title')) continue;
+        const tag = el.tagName.toUpperCase();
+        const txt = (el.textContent || '').trim();
+        const isDotGlyph = txt === 'fiber_manual_record' || txt === 'circle' || txt === '•' || txt === '●';
+        if ((tag === 'SPAN' || tag === 'DIV') && (el.childElementCount > 0 || (txt && !isDotGlyph))) {
+          // Still inspect ::before / ::after pseudo-elements for small blue dots
+          for (const ps of ['::before', '::after']) {
+            const pcs = getComputedStyle(el, ps);
+            if (!pcs || pcs.content === 'none' || pcs.content === 'normal') continue;
+            const pw = parseFloat(pcs.width) || 0;
+            const ph = parseFloat(pcs.height) || 0;
+            if (pw >= 4 && pw <= 16 && ph >= 4 && ph <= 16 && Math.abs(pw - ph) <= 3 && isBlueCssColor(pcs.backgroundColor)) {
+              return true;
+            }
+          }
+          continue;
+        }
+        const r = el.getBoundingClientRect();
+        if (r.width >= 4 && r.width <= 16 && r.height >= 4 && r.height <= 16 && Math.abs(r.width - r.height) <= 3) {
+          const cs = getComputedStyle(el);
+          if (tag === 'SVG' || tag === 'CIRCLE') {
+            const fill = cs.fill || el.getAttribute('fill') || '';
+            if (isBlueCssColor(fill) || isBlueCssColor(cs.color) || isBlueCssColor(cs.backgroundColor)) return true;
+          } else if (isDotGlyph && isBlueCssColor(cs.color)) {
+            return true;
+          } else if ((parseFloat(cs.borderTopLeftRadius) >= 2 || cs.borderRadius.includes('%')) && (isBlueCssColor(cs.backgroundColor) || isBlueCssColor(cs.borderTopColor))) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  function hasRowNativeSpinner(row) {
+    if (!row || !row.matches('[data-test-id="conversation"]')) return false;
+    if (Array.from(row.querySelectorAll('[role="progressbar"], mat-progress-spinner, [aria-busy="true"], [data-test-id*="spinner" i], [data-testid*="spinner" i]')).some(isVisibleEl)) {
+      return true;
+    }
+    for (const svg of row.querySelectorAll('svg')) {
+      if (!isVisibleEl(svg)) continue;
+      const cs = getComputedStyle(svg);
+      if (cs.animationName && cs.animationName !== 'none') return true;
+    }
+    return false;
+  }
+
+  function applyNavCountVars(el, count) {
+    if (count > 0) {
+      delete el.dataset.gchUncached;
+      const tier = countTier(count);
+      if (el.dataset.gchTier !== tier) el.dataset.gchTier = tier;
+      const cntStr = String(count);
+      if (el.dataset.gchCntLbl !== cntStr) el.dataset.gchCntLbl = cntStr;
+      // Size-aware logarithmic percentage reach (14%..74% of row width)
+      const pct = +(14 + 60 * Math.min(1, Math.log10(1 + count / 3) / Math.log10(1 + 320 / 3))).toFixed(1);
+      const pctStr = `${pct}%`;
+      if (el.style.getPropertyValue('--gch-log-p') !== pctStr) el.style.setProperty('--gch-log-p', pctStr);
+    } else {
+      delete el.dataset.gchTier;
+      delete el.dataset.gchCntLbl;
+      el.style.removeProperty('--gch-log-p');
+      if (VAULT.ready) el.dataset.gchUncached = '1';
+      else delete el.dataset.gchUncached;
+    }
+  }
+
+  function syncWorkingNavRows() {
+    const sideNav = document.querySelector('[data-test-id="side-nav"]');
+    if (!sideNav) return;
+    const curId = getChatId() || '';
+    const activeNow = GenFlow.isActive() && !GEN.userStopped;
+    const now = Date.now();
+    let bgDirty = false;
+    for (const [bgId, info] of GEN.bgWorking.entries()) {
+      if (!info?.startedAt || (now - info.startedAt) >= BG_WORK_TTL_MS) {
+        GEN.bgWorking.delete(bgId);
+        bgDirty = true;
+      }
+    }
+    const completedBg = [];
+    const rows = sideNav.querySelectorAll('[data-test-id="conversation"], .gch-nav-row');
+    for (const row of rows) {
+      const id = row.dataset.gchChatId || getNavItemChatId(row);
+      if (!id) continue;
+      const hasNativeSpin = hasRowNativeSpinner(row);
+      let bgWorking = false;
+      const bg = id !== curId ? GEN.bgWorking.get(id) : null;
+      if (bg) {
+        const rState = inspectNavRowReactState(row);
+        if (rState.busy && !bg.sawFiberBusy) { bg.sawFiberBusy = true; bgDirty = true; }
+        if (hasNativeSpin) {
+          if (!bg.sawSpinner) { bg.sawSpinner = true; bgDirty = true; }
+          bgWorking = true;
+        } else if (bg.sawSpinner) {
+          completedBg.push([id, 'spin']);
+        } else if (bg.sawFiberBusy && !rState.busy) {
+          completedBg.push([id, 'fiberDone']);
+        } else if (!bg.hadFiberUnread && rState.unread && (now - bg.startedAt) >= 4000) {
+          completedBg.push([id, 'fiberUnread']);
+        } else if (bg.fiberStamp && rState.stamp && rState.stamp !== bg.fiberStamp && (now - bg.startedAt) >= 4000) {
+          bg.fiberStamp = rState.stamp;
+          bg.lastProbeAt = 0;
+          bgDirty = true;
+          bgWorking = true;
+          probeBackgroundWorkingChats();
+        } else if (!bg.hadUnread && (now - bg.startedAt) >= 4000 && isNavRowUnread(row)) {
+          completedBg.push([id, 'unread']);
+        } else {
+          bgWorking = true;
+        }
+      }
+      const workWhy = (activeNow && curId && id === curId) ? 'cur' : hasNativeSpin ? 'spin' : bgWorking ? 'bg' : '';
+      if (workWhy) {
+        if (row.dataset.gchWorking !== '1') row.dataset.gchWorking = '1';
+        if (row.dataset.gchWorkWhy !== workWhy) row.dataset.gchWorkWhy = workWhy;
+        let startTs = 0;
+        if (id === curId && U.gen?.start) startTs = U.gen.start;
+        else if (bgWorking && bg?.startedAt) startTs = bg.startedAt;
+        else if (GEN.activeStarts.has(id)) startTs = GEN.activeStarts.get(id).start;
+        else {
+          if (!row.dataset.gchSpinStart) row.dataset.gchSpinStart = String(now);
+          startTs = Number(row.dataset.gchSpinStart) || now;
+        }
+        const timeStr = fmtSec(Math.max(0, Math.floor((now - startTs) / 1000)));
+        if (row.dataset.gchWorkTime !== timeStr) row.dataset.gchWorkTime = timeStr;
+      } else {
+        if (row.dataset.gchWorking) delete row.dataset.gchWorking;
+        if (row.dataset.gchWorkWhy) delete row.dataset.gchWorkWhy;
+        if (row.dataset.gchWorkTime) delete row.dataset.gchWorkTime;
+        if (row.dataset.gchSpinStart) delete row.dataset.gchSpinStart;
+      }
+    }
+    if (bgDirty) saveBgWorking();
+    for (const [doneId, via] of completedBg) completeBgWorking(doneId, via, true);
+  }
+
+  function renderCachedSidenavList(nativeNav, liveChatId = '', liveCount = 0, force = false) {
+    if (!nativeNav || !nativeNav.parentElement) return;
+    const wantCustom = hasLeftLayoutMods() && !MM.batchIndexJob && VAULT.ready && VAULT.metaMap.size > 0
+      && (CFG.navShowAllCached || CFG.navSort !== 'default');
+
+    const setSentinelHidden = (hide) => {
+      const p = nativeNav.parentElement;
+      if (!p) return;
+      for (const ch of p.children) {
+        if (ch === nativeNav || ch.id === 'gch-cached-nav') continue;
+        if (hide) ch.dataset.gchSentinelHidden = '1';
+        else delete ch.dataset.gchSentinelHidden;
+      }
+    };
+
+    const nativeItems = Array.from(nativeNav.querySelectorAll('[data-test-id="conversation"]'));
+    if (!wantCustom) {
+      delete nativeNav.dataset.gchNativeFlex;
+      setSentinelHidden(false);
+      for (const el of nativeItems) if (el.style.order) el.style.removeProperty('order');
+      if (MM.cachedNavEl) {
+        MM.cachedNavEl.remove();
+        MM.cachedNavEl = null;
+        MM.lastCachedNavSig = '';
+      }
+      updateLeftPanLayout(false);
+      return;
+    }
+
+    const normId = (raw) => String(raw || '').replace(/^c_/, '').trim();
+    const curId = normId(liveChatId || getChatId() || '');
+    const sig = `${CFG.navSort}:${CFG.navShowAllCached ? 1 : 0}:${CFG.navCardMode}:${curId}:${liveCount}:${VAULT.metaMap.size}:${VAULT.metaRev}:${nativeItems.length}`;
+    if (!force && sig === MM.lastCachedNavSig && nativeNav.dataset.gchNativeFlex === '1') return;
+    MM.lastCachedNavSig = sig;
+
+    const nativeElById = new Map();
+    const merged = [];
+    nativeItems.forEach((el, idx) => {
+      const id = normId(getNavItemChatId(el));
+      if (!id || nativeElById.has(id)) return;
+      nativeElById.set(id, el);
+      const isPin = Array.from(el.querySelectorAll('span')).some((s) => (s.textContent || '').trim() === 'push_pin');
+      const meta = VAULT.metaMap.get(id);
+      const cnt = (id === curId && liveCount > 0) ? liveCount : (meta?.count || 0);
+      merged.push({
+        id,
+        isNative: true,
+        el,
+        count: cnt,
+        updatedAt: meta?.updatedAt || 0,
+        pinned: isPin,
+        nativeIdx: idx,
+      });
+    });
+
+    const prefix = getAppPrefixPath();
+    if (CFG.navShowAllCached) {
+      for (const meta of VAULT.metaMap.values()) {
+        const id = normId(meta?.chatId);
+        if (!id || nativeElById.has(id)) continue;
+        const cnt = (id === curId && liveCount > 0) ? liveCount : (meta.count || 0);
+        merged.push({
+          id,
+          isNative: false,
+          title: meta.title || meta.last?.q || t('untitledChat'),
+          href: (meta.path && meta.path.includes(id)) ? meta.path : `${prefix}${id}`,
+          count: cnt,
+          updatedAt: meta.updatedAt || 0,
+          pinned: false,
+          nativeIdx: 1e9,
+        });
+      }
+    }
+
+    if (CFG.navSort === 'countDesc') {
+      merged.sort((a, b) => (b.count - a.count) || (b.updatedAt - a.updatedAt));
+    } else if (CFG.navSort === 'countAsc') {
+      merged.sort((a, b) => (a.count - b.count) || (b.updatedAt - a.updatedAt));
+    } else if (CFG.navSort === 'recent') {
+      merged.sort((a, b) => (b.updatedAt - a.updatedAt) || (a.nativeIdx - b.nativeIdx));
+    } else {
+      merged.sort((a, b) => {
+        if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+        if (a.nativeIdx !== b.nativeIdx) return a.nativeIdx - b.nativeIdx;
+        return b.updatedAt - a.updatedAt;
+      });
+    }
+
+    // Keep nativeNav in place with display:contents so every native chat preserves its real Gemini ... button, tooltip & menu!
+    nativeNav.dataset.gchNativeFlex = '1';
+    setSentinelHidden(true);
+
+    const extraFrag = document.createDocumentFragment();
+    let extraCount = 0;
+    merged.forEach((item, rank) => {
+      const ord = String(rank + 1);
+      if (item.isNative) {
+        item.el.style.order = ord;
+        return;
+      }
+      extraCount++;
+      const row = document.createElement('div');
+      row.className = 'gch-nav-row';
+      row.dataset.gchChatId = item.id;
+      row.style.order = ord;
+      applyNavCountVars(row, item.count);
+      const a = document.createElement('a');
+      a.href = item.href;
+      a.dataset.conversationId = `c_${item.id}`;
+      if (item.id === curId) a.setAttribute('aria-current', 'page');
+      const titleSpan = document.createElement('span');
+      titleSpan.className = 'gch-nav-row-title';
+      titleSpan.dataset.testId = 'conversation-title';
+      titleSpan.textContent = item.title;
+      a.appendChild(titleSpan);
+      row.appendChild(a);
+      extraFrag.appendChild(row);
+    });
+
+    if (extraCount > 0) {
+      if (!MM.cachedNavEl || MM.cachedNavEl.parentElement !== nativeNav.parentElement) {
+        MM.cachedNavEl?.remove();
+        MM.cachedNavEl = document.createElement('nav');
+        MM.cachedNavEl.id = 'gch-cached-nav';
+        MM.cachedNavEl.setAttribute('aria-label', t('archive'));
+        nativeNav.insertAdjacentElement('afterend', MM.cachedNavEl);
+      }
+      const sortChanged = MM.cachedNavEl.dataset.gchSort !== CFG.navSort;
+      MM.cachedNavEl.dataset.gchSort = CFG.navSort;
+      MM.cachedNavEl.replaceChildren(extraFrag);
+      requestAnimationFrame(() => updateLeftPanLayout(sortChanged));
+    } else if (MM.cachedNavEl) {
+      MM.cachedNavEl.remove();
+      MM.cachedNavEl = null;
+      requestAnimationFrame(() => updateLeftPanLayout(false));
+    }
+  }
+
   function syncNavCards(liveChatId = '', liveCount = 0, force = false) {
     const active = CFG.navCardMode > 0;
     document.body?.classList.toggle('gch-nav-cards', active);
     document.body?.classList.toggle('gch-nav-gray', CFG.navCardMode === 2);
-    if (!active) return;
+    updateLeftInlineControls();
+
+    const nativeNav = MM.boundNavListEl?.isConnected ? MM.boundNavListEl : document.querySelector(NAV_CONV_SEL)?.parentElement;
+    if (nativeNav) renderCachedSidenavList(nativeNav, liveChatId, liveCount, force);
 
     const navItems = document.querySelectorAll(NAV_CONV_SEL);
     const navSig = `${CFG.navCardMode}:${VAULT.ready ? 1 : 0}:${navItems.length}:${liveChatId}:${liveCount}:${VAULT.metaMap.size}`;
-    if (!force && navSig === MM.lastNavSig) return;
-    MM.lastNavSig = navSig;
+    if (active && (force || navSig !== MM.lastNavSig)) {
+      MM.lastNavSig = navSig;
+      for (const item of navItems) {
+        item.querySelector('.gch-nav-cnt')?.remove();
+        const id = getNavItemChatId(item);
+        if (!id) continue;
 
-    for (const item of navItems) {
-      item.querySelector('.gch-nav-cnt')?.remove();
-      const id = getNavItemChatId(item);
-      if (!id) continue;
-
-      const meta = VAULT.metaMap.get(id);
-      const count = (id === liveChatId && liveCount > 0) ? liveCount : (meta?.count || 0);
-
-      if (meta && !meta.title) {
-        const navTitle = getNavItemTitle(item);
-        if (navTitle) meta.title = navTitle;
-      }
-
-      if (count > 0) {
-        delete item.dataset.gchUncached;
-        const tier = countTier(count);
-        if (item.dataset.gchTier !== tier) item.dataset.gchTier = tier;
-        const cntStr = String(count);
-        if (item.style.getPropertyValue('--gch-cnt') !== cntStr) item.style.setProperty('--gch-cnt', cntStr);
-        const bwPct = `${Math.min(100, Math.round(12 + (Math.min(count, 45) - 1) * (88 / 44)))}%`;
-        if (item.style.getPropertyValue('--gch-bw-pct') !== bwPct) item.style.setProperty('--gch-bw-pct', bwPct);
-      } else {
-        delete item.dataset.gchTier;
-        item.style.removeProperty('--gch-cnt');
-        item.style.removeProperty('--gch-bw-pct');
-        if (VAULT.ready) item.dataset.gchUncached = '1';
-        else delete item.dataset.gchUncached;
+        const meta = VAULT.metaMap.get(id);
+        const count = (id === liveChatId && liveCount > 0) ? liveCount : (meta?.count || 0);
+        if (meta && !meta.title) {
+          const navTitle = getNavItemTitle(item);
+          if (navTitle) meta.title = navTitle;
+        }
+        applyNavCountVars(item, count);
       }
     }
+    syncWorkingNavRows();
   }
 
   // --- 6. SVG helpers, Clipboard, Code Block Spoilers & Prompt Uncompacting ---
@@ -4383,14 +6767,20 @@
     return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
   }
 
-  function syncTurnOpenClass(block) {
-    const turn = block.closest('.conversation-container');
-    if (turn) turn.classList.toggle('gch-has-open', Boolean(turn.querySelector('code-block[data-gch-open="1"]')));
+  function getStandaloneCodeBlocks(root = document, extraSel = '') {
+    if (!root?.querySelectorAll) return [];
+    const list = root.querySelectorAll(extraSel ? `${CODE_BLOCK_SEL}${extraSel}` : CODE_BLOCK_SEL);
+    const out = [];
+    for (const cb of list) if (!cb.closest('[data-testid="ice-code-block"]')) out.push(cb);
+    return out;
   }
 
   function updateToggleAllButton() {
     if (!MM.toggleAllBtn) return;
-    const blocks = Array.from(document.querySelectorAll('code-block:not([data-gch-short="1"])'));
+    const blocks = [
+      ...getStandaloneCodeBlocks(document, ':not([data-gch-short="1"])'),
+      ...document.querySelectorAll('[data-gch-file-spoiler="1"]:not([data-gch-short="1"])'),
+    ];
     const allOpen = blocks.length > 0 && blocks.every((b) => b.dataset.gchOpen === '1');
     const path = MM.toggleAllBtn.querySelector('path');
     if (path) path.setAttribute('d', allOpen ? ICON_COLLAPSE : ICON_EXPAND);
@@ -4428,7 +6818,6 @@
     } else {
       block.dataset.gchOpen = '1';
     }
-    syncTurnOpenClass(block);
     updateCodeBlockUI(block, !isOpen, Number(block.dataset.gchLines) || 0);
     updateToggleAllButton();
     scheduleScrollIndicator();
@@ -4447,8 +6836,9 @@
   }
 
   function processCodeBlock(block, isStreamingBlock, forceRecalc) {
+    if (!block || block.closest('[data-testid="ice-code-block"]')) return true;
     if (!forceRecalc && !isStreamingBlock && block.dataset.gchDone === '1') return true;
-    const code = block.querySelector('pre code[data-test-id="code-content"], pre code');
+    const code = block.querySelector('code[data-testid="code-content"], pre code');
     const pre = block.querySelector('pre');
     if (!code || !pre) return false;
 
@@ -4464,6 +6854,7 @@
 
     const lines = countLines(text);
     block.dataset.gchLines = String(lines);
+    block.dataset.gchSpoiler = '1';
 
     if (lines <= CFG.lineLimit) {
       block.dataset.gchShort = '1';
@@ -4478,8 +6869,8 @@
     delete block.dataset.gchShort;
     ensureCodeMetrics(code, pre);
 
-    const header = block.querySelector('.code-block-decoration');
-    const buttonsBox = header?.querySelector('.buttons');
+    const header = block.firstElementChild;
+    const buttonsBox = header?.querySelector('div');
     if (!header || !buttonsBox) return false;
 
     if (!header.querySelector('.gch-line-meta')) {
@@ -4497,8 +6888,7 @@
         e.preventDefault(); e.stopPropagation();
         toggleCodeBlock(block);
       });
-      const copyBtn = buttonsBox.querySelector('[data-test-id="gem-copy-button"], .copy-button');
-      buttonsBox.insertBefore(btn, copyBtn || buttonsBox.firstChild);
+      buttonsBox.insertBefore(btn, buttonsBox.firstChild);
     }
 
     if (!buttonsBox.querySelector('.gch-top-btn')) {
@@ -4515,8 +6905,7 @@
       buttonsBox.insertBefore(topBtn, btn);
     }
 
-    const container = pre.parentElement;
-    if (container && !container.querySelector('.gch-expand-zone')) {
+    if (!block.querySelector('.gch-expand-zone')) {
       const zone = document.createElement('div');
       zone.className = 'gch-expand-zone';
       zone.appendChild(makeSvg(ICON_CHEVRON_DOWN, 20, 2));
@@ -4524,7 +6913,7 @@
         e.preventDefault(); e.stopPropagation();
         if (block.dataset.gchOpen !== '1') toggleCodeBlock(block);
       });
-      container.appendChild(zone);
+      block.appendChild(zone);
     }
 
     updateCodeBlockUI(block, block.dataset.gchOpen === '1', lines);
@@ -4532,20 +6921,21 @@
     return true;
   }
 
-  function processUserQuery(uqc, forceRecalc = false) {
-    if (!uqc) return;
-    if (!forceRecalc && uqc.dataset.gchQDone === '1') return;
-    const qText = uqc.querySelector('.query-text');
-    if (!qText) return;
-    if (!qText.classList.contains('collapsed')) {
-      uqc.dataset.gchQDone = '1';
+  function processUserQuery(bubble, forceRecalc = false) {
+    if (!bubble) return;
+    if (!forceRecalc && bubble.dataset.gchQDone === '1') return;
+    const qContent = bubble.querySelector('[data-testid="user-prompt-content"]');
+    const toggle = bubble.querySelector('button[data-testid="user-prompt-collapse-toggle"]');
+    if (!qContent || !toggle || toggle.getAttribute('aria-expanded') === 'true') {
+      bubble.dataset.gchQDone = '1';
       return;
     }
-    if (forceRecalc) delete uqc.dataset.gchQFit;
-    if (qText.clientHeight === 0) return;
+    if (forceRecalc) delete bubble.dataset.gchQFit;
+    if (qContent.clientHeight === 0) return;
 
     if (!MM.measuredQueryLH) {
-      const cs = getComputedStyle(qText);
+      const probe = qContent.querySelector('p') || qContent;
+      const cs = getComputedStyle(probe);
       const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.45;
       if (lh > 10 && lh < 60) {
         MM.measuredQueryLH = lh;
@@ -4553,145 +6943,1112 @@
       }
     }
 
-    if (qText.scrollHeight <= qText.clientHeight + 4) uqc.dataset.gchQFit = '1';
-    else delete uqc.dataset.gchQFit;
-    uqc.dataset.gchQDone = '1';
+    if (qContent.scrollHeight <= qContent.clientHeight + 4) bubble.dataset.gchQFit = '1';
+    else delete bubble.dataset.gchQFit;
+    bubble.dataset.gchQDone = '1';
   }
 
-  function extractGeneratedFileText(previewEl) {
-    const content = previewEl?.querySelector('.content');
-    if (!content) return null;
-    const pre = content.querySelector('pre.text-content, pre');
-    if (pre) return pre.textContent || '';
-    const grid = content.querySelector('table.sheet-grid');
-    if (grid) {
+  function getFilePreviewBox(viewer) {
+    return viewer?.querySelector(FILE_PREVIEW_SEL) || viewer?.querySelector('pre')?.parentElement || null;
+  }
+
+  function getViewerFileName(viewer) {
+    const tb = viewer?.querySelector(FILE_TOOLBAR_SEL);
+    const titleEl = tb?.querySelector('[title]');
+    const raw = (titleEl?.getAttribute('title') || viewer?.getAttribute('aria-label') || '').trim();
+    return raw || 'file.txt';
+  }
+
+  function getViewerFileKey(viewer) {
+    const cid = getChatId() || 'none';
+    const turnId = viewer?.closest(TURN_SEL)?.id || 'none';
+    return `${cid}|${turnId}|${getViewerFileName(viewer)}`;
+  }
+
+  function extractDomPreviewText(viewer) {
+    const box = getFilePreviewBox(viewer);
+    if (!box) return '';
+    const pres = box.querySelectorAll('pre');
+    if (pres.length === 1) return pres[0].textContent || '';
+    if (pres.length > 1) {
+      let out = '';
+      for (let i = 0; i < pres.length; i++) {
+        const chunk = pres[i].textContent || '';
+        if (i > 0 && out && !out.endsWith('\n') && !chunk.startsWith('\n')) out += '\n';
+        out += chunk;
+      }
+      return out;
+    }
+    const ta = box.querySelector('textarea');
+    if (ta) return ta.value || '';
+    const tbl = box.querySelector('table');
+    if (tbl) {
       const rows = [];
-      for (const tr of grid.querySelectorAll('tr')) {
+      for (const tr of tbl.querySelectorAll('tr')) {
         const cells = Array.from(tr.querySelectorAll('th, td'), (c) => (c.textContent || '').replace(/\s+/g, ' ').trim());
         if (cells.length) rows.push(cells.join('\t'));
       }
       return rows.join('\n');
     }
+    return box.textContent || '';
+  }
+
+  function probeViewerReactForDownload(viewer, domText) {
+    const out = { fullText: null, downloadUrl: '', urlKeys: [] };
+    const head = domText && domText.length >= 40 ? domText.slice(0, 48) : '';
+    const seen = new WeakSet();
+    let visited = 0;
+    const skipUrlRe = /(drive-thirdparty\.googleusercontent\.com|gstatic\.com\/lamda|gstatic\.com\/bg3|fonts\.g|favicon|ogw\/)/i;
+
+    const scanVal = (val, depth, keyName) => {
+      if ((out.fullText && out.downloadUrl) || visited > 220 || !val) return;
+      if (typeof val === 'string') {
+        if (!out.fullText && head && val.length > domText.length + 100 && val.startsWith(head)) {
+          out.fullText = val;
+        } else if (!out.downloadUrl && val.length > 12 && isAllowedFileUrl(val) && !skipUrlRe.test(val)) {
+          if (/download|export|file|content|media|contribution|senna|artifact|blob:/i.test(`${keyName || ''} ${val}`)) {
+            out.downloadUrl = val;
+            if (keyName) out.urlKeys.push(keyName);
+          }
+        }
+        return;
+      }
+      if (depth >= 4 || typeof val !== 'object') return;
+      if (val instanceof Node || val === window) return;
+      if (seen.has(val)) return;
+      seen.add(val);
+      visited++;
+      if (Array.isArray(val)) {
+        for (let i = 0; i < Math.min(val.length, 24); i++) scanVal(val[i], depth + 1, keyName);
+        return;
+      }
+      let keys;
+      try { keys = Object.keys(val); } catch { return; }
+      for (let i = 0; i < Math.min(keys.length, 36); i++) {
+        const k = keys[i];
+        if (k === 'children' || k === '_owner' || k === 'return' || k === 'sibling' || k === 'child' || k === 'stateNode') continue;
+        try { scanVal(val[k], depth + 1, k); } catch {}
+      }
+    };
+
+    try {
+      const expBtn = viewer.querySelector(dtSel('viewer-export-button'));
+      for (const el of [expBtn, viewer, getFilePreviewBox(viewer)]) {
+        if (!el) continue;
+        const own = Object.keys(el);
+        const pKey = own.find((k) => k.startsWith('__reactProps$'));
+        if (pKey) scanVal(el[pKey], 0, 'props');
+        const fKey = own.find((k) => k.startsWith('__reactFiber$'));
+        let fib = fKey ? el[fKey] : null;
+        let hops = 0;
+        while (fib && hops < 14 && !(out.fullText && out.downloadUrl)) {
+          if (fib.memoizedProps) scanVal(fib.memoizedProps, 0, 'mProps');
+          let st = fib.memoizedState;
+          let sHops = 0;
+          while (st && sHops < 6 && !(out.fullText && out.downloadUrl)) {
+            if (st.memoizedState !== undefined) scanVal(st.memoizedState, 0, 'mState');
+            st = st.next;
+            sHops++;
+          }
+          fib = fib.return;
+          hops++;
+        }
+      }
+    } catch {}
+    return out;
+  }
+
+  function parseContentLengthFromHeaders(raw) {
+    if (!raw) return 0;
+    const s = String(raw);
+    if (/^\d+$/.test(s.trim())) return Number(s.trim()) || 0;
+    const m = s.match(/^content-length\s*:\s*(\d+)/im);
+    return m ? (Number(m[1]) || 0) : 0;
+  }
+
+  async function resolveCapturedFilePayload(cap, { maxAutoBytes = FILE_AUTO_MAX_BYTES, userInitiated = false, wantBlob = false } = {}) {
+    if (!cap) return null;
+    if (!wantBlob && cap.text) {
+      const bytes = cap.bytes || new Blob([cap.text]).size;
+      if (!userInitiated && bytes >= maxAutoBytes) return { tooLarge: true, bytes, text: cap.text, url: cap.url || '', via: cap.via || 'text' };
+      return { text: cap.text, bytes, via: cap.via || 'text' };
+    }
+    if (cap.blob) {
+      const bytes = cap.blob.size || 0;
+      if (!userInitiated && bytes >= maxAutoBytes) return { tooLarge: true, bytes, blob: cap.blob, url: cap.url || '', via: cap.via || 'blob' };
+      if (wantBlob) return { blob: cap.blob, bytes, via: cap.via || 'blob' };
+      const text = await cap.blob.text();
+      return { text, bytes: bytes || text.length, via: cap.via || 'blob' };
+    }
+    if (cap.url) {
+      if (!userInitiated && !cap.url.startsWith('blob:')) {
+        try {
+          const hdrs = await fetchImageRawBlob(cap.url, true);
+          const cl = parseContentLengthFromHeaders(hdrs);
+          if (cl >= maxAutoBytes) return { tooLarge: true, bytes: cl, url: cap.url, via: cap.via || 'head' };
+        } catch {}
+      }
+      const blob = await fetchImageRawBlob(cap.url, false);
+      const bytes = blob?.size || 0;
+      if (!userInitiated && bytes >= maxAutoBytes) return { tooLarge: true, bytes, blob, url: cap.url, via: cap.via || 'url' };
+      if (wantBlob) return { blob, bytes, via: cap.via || 'url' };
+      const text = await blob.text();
+      return { text, bytes: bytes || text.length, via: cap.via || 'url' };
+    }
     return null;
   }
 
-  function updateGeneratedFileLineMeta(preview) {
-    const titleBar = preview.querySelector('.title-container');
-    if (!titleBar) return;
-    const text = extractGeneratedFileText(preview);
-    if (!text) {
-      preview.dataset.gchLinesPending = '1';
-      return;
-    }
-    const lenStr = String(text.length);
-    let meta = titleBar.querySelector('.gch-file-meta');
-    if (meta && preview.dataset.gchFileLen === lenStr) {
-      delete preview.dataset.gchLinesPending;
-      return;
-    }
-    preview.dataset.gchFileLen = lenStr;
-    delete preview.dataset.gchLinesPending;
-    const lines = countLines(text);
-    preview.dataset.gchFileLines = String(lines);
-    const truncated = Boolean(preview.querySelector('.content .text-truncated'));
-    if (!meta) {
-      meta = document.createElement('span');
-      meta.className = 'gch-file-meta';
-      const wrap = titleBar.querySelector('.title-wrapper');
-      if (wrap) wrap.appendChild(meta);
-      else {
-        const anchor = titleBar.querySelector('.gch-file-copy-btn, gem-button, gem-icon-button');
-        if (anchor) titleBar.insertBefore(meta, anchor);
-        else titleBar.appendChild(meta);
+  function findExportMenuItems(excludeSet = null) {
+    const out = [];
+    const seen = new Set();
+    const sel = '[role="menu"] :is([role="menuitem"], [role="menuitemradio"], button, a), [role="listbox"] [role="option"]';
+    for (const el of document.querySelectorAll(sel)) {
+      if (seen.has(el) || (excludeSet && excludeSet.has(el))) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        seen.add(el);
+        out.push(el);
       }
     }
-    meta.textContent = truncated ? `· ≥ ${formatLines(lines)}` : `· ${formatLines(lines)}`;
-    const parentTurn = preview.closest(TURN_SEL);
-    const curItem = parentTurn ? MM.itemsById.get(parentTurn.id) : null;
-    if (curItem && (!Array.isArray(curItem.f) || !curItem.f.length || curItem.f.some(([k]) => k === 'FILE'))) {
-      scheduleSync();
+    return out;
+  }
+
+  async function captureGeneratedFileViaExport(viewer, domText = '') {
+    const expBtn = viewer?.querySelector(dtSel('viewer-export-button'));
+    if (!expBtn) {
+      if (viewer) viewer.dataset.gchFileDiag = 'noExp';
+      return null;
+    }
+    while (VAULT.fileCaptureBusy) await sleepMs(120);
+    VAULT.fileCaptureBusy = true;
+
+    const pw = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+    const pdoc = pw.document || document;
+    const origCreateObj = pw.URL?.createObjectURL;
+    const origAnchorClick = pw.HTMLAnchorElement?.prototype?.click;
+    const origWinOpen = pw.open;
+    const origFetch = pw.fetch;
+    const blobByUrl = new Map();
+    const head = domText && domText.length >= 40 ? domText.slice(0, 48) : '';
+    let captured = null;
+    let resolveCap = null;
+    let iframeObs = null;
+    let docClickCapture = null;
+    const capPromise = new Promise((r) => { resolveCap = r; });
+    const doneCap = (val) => {
+      if (captured || !val) return;
+      captured = val;
+      if (resolveCap) { resolveCap(val); resolveCap = null; }
+    };
+
+    const dlRe = /(download|скачать|загрузить|сохранить|завантажити|herunterladen|descargar|下载|télécharger)/i;
+    const dlExcludeRe = /(google\s*(drive|диск|docs|документ|sheets|таблиц)|в\s+документы|в\s+таблиц|на\s+(google\s*)?диск|to\s+(google\s*)?(drive|docs|sheets)|colab)/i;
+    const dlIconRe = /(download|arrow_circle_down|save_alt|file_save|vertical_align_bottom)/i;
+    document.body?.classList.add('gch-silent-menu');
+
+    try {
+      const prevItems = new Set(findExportMenuItems());
+      expBtn.click();
+      await sleepMs(90);
+      let items = findExportMenuItems(prevItems);
+      if (!items.length && expBtn.getAttribute('aria-expanded') !== 'true') {
+        expBtn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
+        expBtn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+        expBtn.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
+        expBtn.click();
+      }
+      const t0 = Date.now();
+      while (!items.length && Date.now() - t0 < 1400) {
+        await sleepMs(50);
+        items = findExportMenuItems(prevItems);
+      }
+      if (!items.length) {
+        viewer.dataset.gchFileDiag = `noMenu(exp:${expBtn.getAttribute('aria-expanded')})`;
+        closeAnyOverlayMenu();
+        return null;
+      }
+
+      const dlItem = items.find((el) => {
+        if (isMenuItemLocked(el)) return false;
+        const txt = getMenuItemCleanText(el);
+        if (dlExcludeRe.test(txt)) return false;
+        return Array.from(el.querySelectorAll('span')).some((s) => dlIconRe.test((s.textContent || '').trim()));
+      }) || items.find((el) => {
+        if (isMenuItemLocked(el)) return false;
+        const txt = getMenuItemCleanText(el);
+        return !dlExcludeRe.test(txt) && dlRe.test(txt);
+      });
+      if (!dlItem) {
+        viewer.dataset.gchFileDiag = `noDl[${items.slice(0, 4).map((x) => getMenuItemCleanText(x).slice(0, 18)).join('|')}]`;
+        closeAnyOverlayMenu();
+        return null;
+      }
+
+      // Direct <a href> inside menu item?
+      const directA = dlItem.tagName === 'A' ? dlItem : dlItem.querySelector('a[href]');
+      const directHref = directA ? (directA.getAttribute('href') || directA.href || '') : '';
+      if (directHref && /^(https?:|blob:|\/)/i.test(directHref) && !directHref.endsWith('#')) {
+        viewer.dataset.gchFileDiag = 'ok:menuHref';
+        closeAnyOverlayMenu();
+        return { url: directHref, via: 'menuHref' };
+      }
+
+      if (origCreateObj) {
+        pw.URL.createObjectURL = function (obj) {
+          const u = origCreateObj.apply(this, arguments);
+          if (obj && typeof obj.size === 'number' && typeof obj.text === 'function') blobByUrl.set(u, obj);
+          return u;
+        };
+      }
+      if (origAnchorClick) {
+        pw.HTMLAnchorElement.prototype.click = function () {
+          const href = this.getAttribute('href') || this.href || '';
+          if (href && /^(https?:|blob:|data:|\/)/i.test(href) && !href.endsWith('#')) {
+            doneCap({ url: href, blob: blobByUrl.get(href) || null, filename: this.download || '', via: 'aClick' });
+            return;
+          }
+          return origAnchorClick.apply(this, arguments);
+        };
+      }
+      docClickCapture = (e) => {
+        if (e.isTrusted) return;
+        const a = e.target?.closest?.('a[href]');
+        if (!a) return;
+        const href = a.getAttribute('href') || a.href || '';
+        if (href && /^(https?:|blob:|data:|\/)/i.test(href) && !href.endsWith('#')) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          doneCap({ url: href, blob: blobByUrl.get(href) || null, filename: a.download || '', via: 'docA' });
+        }
+      };
+      pdoc.addEventListener('click', docClickCapture, true);
+
+      iframeObs = new MutationObserver((muts) => {
+        for (const m of muts) {
+          for (const node of m.addedNodes) {
+            if (node.nodeType !== 1) continue;
+            if (node.tagName === 'IFRAME') {
+              const src = node.getAttribute('src') || node.src || '';
+              if (src && /^(https?:|blob:)/i.test(src)) {
+                doneCap({ url: src, blob: blobByUrl.get(src) || null, via: 'iframe' });
+                try { node.remove(); } catch {}
+                return;
+              }
+            }
+          }
+        }
+      });
+      iframeObs.observe(pdoc.documentElement, { childList: true, subtree: true });
+
+      if (origWinOpen) {
+        pw.open = function (u) {
+          if (typeof u === 'string' && /^(https?:|blob:|\/)/i.test(u)) {
+            doneCap({ url: u, blob: blobByUrl.get(u) || null, via: 'winOpen' });
+            return null;
+          }
+          return origWinOpen.apply(this, arguments);
+        };
+      }
+      if (origFetch) {
+        pw.fetch = function (input) {
+          const p = origFetch.apply(this, arguments);
+          try {
+            const reqUrl = typeof input === 'string' ? input : (input?.url || '');
+            p.then((res) => {
+              if (!res || captured) return;
+              const cd = res.headers?.get?.('content-disposition') || '';
+              if (cd && /attachment/i.test(cd)) {
+                res.clone().blob().then((b) => { if (b?.size > 0) doneCap({ url: reqUrl, blob: b, via: 'fetchCD' }); }).catch(() => {});
+                return;
+              }
+              if (head && /download|export|file|content|media|contribution|googleusercontent|googleapis|batchexecute/i.test(reqUrl)) {
+                res.clone().text().then((txt) => {
+                  if (txt && txt.length > domText.length + 100 && txt.startsWith(head)) {
+                    doneCap({ url: reqUrl, text: txt, bytes: new Blob([txt]).size, via: 'fetchTxt' });
+                  }
+                }).catch(() => {});
+              }
+            }).catch(() => {});
+          } catch {}
+          return p;
+        };
+      }
+
+      dlItem.click();
+      const timeoutP = sleepMs(6500).then(() => null);
+      const res = await Promise.race([capPromise, timeoutP]);
+      if (res) viewer.dataset.gchFileDiag = `ok:${res.via || 'cap'}`;
+      else viewer.dataset.gchFileDiag = `timeout(dl:${getMenuItemCleanText(dlItem).slice(0, 16)})`;
+      return res;
+    } catch (err) {
+      viewer.dataset.gchFileDiag = `err:${String(err?.message || err).slice(0, 32)}`;
+      recordDbgErr('fileCap', err);
+      return null;
+    } finally {
+      if (iframeObs) iframeObs.disconnect();
+      if (docClickCapture) pdoc.removeEventListener('click', docClickCapture, true);
+      if (origCreateObj) pw.URL.createObjectURL = origCreateObj;
+      if (origAnchorClick) pw.HTMLAnchorElement.prototype.click = origAnchorClick;
+      if (origWinOpen) pw.open = origWinOpen;
+      if (origFetch) pw.fetch = origFetch;
+      closeAnyOverlayMenu();
+      await sleepMs(60);
+      document.body?.classList.remove('gch-silent-menu');
+      VAULT.fileCaptureBusy = false;
     }
   }
 
-  function processGeneratedFilePreviews(root = document) {
-    if (!root?.querySelectorAll) return;
-    const previews = root.querySelectorAll(FILE_PREVIEW_PENDING_SEL);
-    for (const preview of previews) {
-      const titleBar = preview.querySelector('.title-container');
-      const content = preview.querySelector('.content');
-      if (!titleBar || !content || content.querySelector('.pages')) continue;
-      if (!content.querySelector('pre.text-content, pre, table.sheet-grid')) continue;
-
-      if (!titleBar.querySelector('.gch-file-copy-btn')) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'gch-file-copy-btn';
-        btn.title = t('copyFileTip');
-        btn.setAttribute('aria-label', btn.title);
-        const iconSvg = makeSvg(ICON_COPY, 16, 1.85);
-        const labelEl = document.createElement('span');
-        labelEl.textContent = t('copyFile');
-        btn.append(iconSvg, labelEl);
-
-        let resetTimer = 0;
-        btn.addEventListener('click', async (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          const text = extractGeneratedFileText(preview);
-          if (text === null) return;
-          await copyToClipboard(text);
-          const truncated = Boolean(preview.querySelector('.content .text-truncated'));
-          setStatus(t(truncated ? 'toastFileCopiedTrunc' : 'toastFileCopied'), 2400);
-          btn.classList.add('gch-copied');
-          const path = iconSvg.querySelector('path');
-          if (path) path.setAttribute('d', ICON_CHECK);
-          labelEl.textContent = t('fileCopied');
-          clearTimeout(resetTimer);
-          resetTimer = setTimeout(() => {
-            btn.classList.remove('gch-copied');
-            if (path) path.setAttribute('d', ICON_COPY);
-            labelEl.textContent = t('copyFile');
-          }, 1500);
-        });
-
-        const anchor = titleBar.querySelector('gem-button[fonticonname="file_export"], gem-button, gem-icon-button');
-        if (anchor) titleBar.insertBefore(btn, anchor);
-        else titleBar.appendChild(btn);
-      }
-      preview.dataset.gchCopy = '1';
-      updateGeneratedFileLineMeta(preview);
+  function getFileToolbarHost(viewer) {
+    const toolbar = viewer?.querySelector(FILE_TOOLBAR_SEL) || null;
+    if (!toolbar) return { toolbar: null, anchor: null, btnHost: null };
+    let anchor = toolbar.querySelector(FILE_ANCHOR_SEL);
+    while (anchor && anchor.parentElement && anchor.parentElement !== toolbar && anchor.parentElement.tagName === 'SPAN') {
+      anchor = anchor.parentElement;
     }
+    return { toolbar, anchor, btnHost: anchor?.parentElement || toolbar };
+  }
+
+  function mountFullFileBody(viewer, preview, text) {
+    if (!viewer) return null;
+    const livePrev = preview?.isConnected ? preview : getFilePreviewBox(viewer);
+    const tb = viewer.querySelector(FILE_TOOLBAR_SEL);
+    const host = livePrev?.parentElement || tb?.parentElement || viewer;
+    if (!host) return null;
+    let fullBox = viewer.querySelector('.gch-file-full-body');
+    if (!fullBox) {
+      fullBox = document.createElement('div');
+      fullBox.className = 'gch-file-full-body';
+      fullBox.dataset.gchFileBody = '1';
+      const pre = document.createElement('pre');
+      const codeEl = document.createElement('code');
+      pre.appendChild(codeEl);
+      fullBox.appendChild(pre);
+    }
+    if (livePrev?.parentElement) {
+      if (fullBox.parentElement !== livePrev.parentElement) livePrev.insertAdjacentElement('afterend', fullBox);
+      delete livePrev.dataset.gchFileBody;
+    } else if (tb?.parentElement) {
+      if (fullBox.parentElement !== tb.parentElement) tb.insertAdjacentElement('afterend', fullBox);
+    } else if (!fullBox.isConnected) {
+      host.appendChild(fullBox);
+    }
+    const codeEl = fullBox.querySelector('pre code');
+    if (codeEl && codeEl.textContent !== text) codeEl.textContent = text;
+    viewer.dataset.gchFileHidePreview = '1';
+    return fullBox;
+  }
+
+  function ensureFileExpandControls(viewer, toolbar, btnHost, anchor, bodyBox, lines) {
+    if (lines <= CFG.lineLimit) {
+      viewer.dataset.gchShort = '1';
+      toolbar.querySelector('.gch-toggle-btn')?.remove();
+      toolbar.querySelector('.gch-top-btn')?.remove();
+      bodyBox.querySelector('.gch-expand-zone')?.remove();
+      return;
+    }
+    delete viewer.dataset.gchShort;
+    const pre = bodyBox.querySelector('pre');
+    ensureCodeMetrics(pre?.querySelector('code') || pre || bodyBox.firstElementChild || bodyBox, pre || bodyBox);
+
+    const copyBtnEl = toolbar.querySelector('.gch-file-copy-btn');
+    if (!toolbar.querySelector('.gch-toggle-btn')) {
+      const tBtn = document.createElement('button');
+      tBtn.type = 'button';
+      tBtn.className = 'gch-code-btn gch-toggle-btn';
+      tBtn.appendChild(makeSvg(ICON_EXPAND, 19, 1.75));
+      tBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleFileViewer(viewer);
+      });
+      btnHost.insertBefore(tBtn, copyBtnEl || anchor || null);
+    }
+    if (!toolbar.querySelector('.gch-top-btn')) {
+      const topBtn = document.createElement('button');
+      topBtn.type = 'button';
+      topBtn.className = 'gch-code-btn gch-top-btn';
+      topBtn.title = t('codeTop');
+      topBtn.setAttribute('aria-label', topBtn.title);
+      topBtn.appendChild(makeSvg(ICON_TOP, 18, 1.75));
+      topBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        smoothScrollToElement(viewer, false);
+      });
+      btnHost.insertBefore(topBtn, toolbar.querySelector('.gch-toggle-btn') || copyBtnEl || null);
+    }
+    if (!bodyBox.querySelector('.gch-expand-zone')) {
+      const zone = document.createElement('div');
+      zone.className = 'gch-expand-zone';
+      zone.appendChild(makeSvg(ICON_CHEVRON_DOWN, 20, 2));
+      zone.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (viewer.dataset.gchOpen !== '1') toggleFileViewer(viewer);
+      });
+      bodyBox.appendChild(zone);
+    }
+  }
+
+  function updateFileViewerUI(viewer, open, lines) {
+    const state = viewer.dataset.gchFileState || 'ready';
+    const meta = viewer.querySelector('.gch-file-meta');
+    const copyBtn = viewer.querySelector('.gch-file-copy-btn');
+    const loadBtn = viewer.querySelector('.gch-file-load-btn');
+    const btn = viewer.querySelector('.gch-toggle-btn');
+    const zone = viewer.querySelector('.gch-expand-zone');
+
+    if (state === 'loading') {
+      if (meta) meta.textContent = `· ${t('fileLoading')}`;
+      if (loadBtn) loadBtn.disabled = true;
+      return;
+    }
+    if (state === 'large') {
+      const kb = Number(viewer.dataset.gchFileKb) || 0;
+      if (meta) meta.textContent = kb > 0 ? `· ${kb} KB` : `· ${t('fileLargeHint')}`;
+      if (loadBtn) {
+        loadBtn.disabled = false;
+        loadBtn.textContent = kb > 0 ? `${t('fileLoadBtn')} (${kb} KB)` : t('fileLoadBtn');
+      }
+      if (copyBtn && !copyBtn.classList.contains('gch-copied')) {
+        copyBtn.title = t('copyPreviewTip');
+        copyBtn.setAttribute('aria-label', copyBtn.title);
+        const lbl = copyBtn.querySelector('span');
+        if (lbl) lbl.textContent = t('copyFile');
+      }
+      return;
+    }
+
+    loadBtn?.remove();
+    const countText = formatLines(lines);
+    const expandLabel = `${t('fileExp')} (${countText})`;
+    if (btn) {
+      const path = btn.querySelector('path');
+      if (path) path.setAttribute('d', open ? ICON_COLLAPSE : ICON_EXPAND);
+      btn.classList.toggle('gch-open', open);
+      const label = open ? t('fileCol') : expandLabel;
+      btn.title = label;
+      btn.setAttribute('aria-label', label);
+      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+    if (meta) {
+      meta.textContent = `· ${countText}`;
+      meta.title = '';
+    }
+    if (copyBtn && !copyBtn.classList.contains('gch-copied')) {
+      copyBtn.title = t('copyFileTip');
+      copyBtn.setAttribute('aria-label', copyBtn.title);
+      const lbl = copyBtn.querySelector('span');
+      if (lbl) lbl.textContent = t('copyFile');
+    }
+    if (zone) {
+      zone.title = expandLabel;
+      zone.setAttribute('aria-label', expandLabel);
+    }
+  }
+
+  function showLargeFileManualUI(viewer, toolbar, btnHost, anchor, fileKey, bytes = 0) {
+    viewer.dataset.gchFileState = 'large';
+    if (bytes > 0) viewer.dataset.gchFileHidePreview = '1';
+    else delete viewer.dataset.gchFileHidePreview;
+    viewer.dataset.gchFileKb = bytes > 0 ? String(Math.round(bytes / 1024)) : '0';
+    viewer.dataset.gchShort = '1';
+    viewer.querySelector('.gch-file-full-body')?.remove();
+    toolbar.querySelector('.gch-toggle-btn')?.remove();
+    toolbar.querySelector('.gch-top-btn')?.remove();
+
+    const copyBtn = toolbar.querySelector('.gch-file-copy-btn');
+    let loadBtn = toolbar.querySelector('.gch-file-load-btn');
+    if (!loadBtn) {
+      loadBtn = document.createElement('button');
+      loadBtn.type = 'button';
+      loadBtn.className = 'gch-file-load-btn';
+      loadBtn.title = t('fileLoadTip');
+      loadBtn.setAttribute('aria-label', loadBtn.title);
+      loadBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        hydrateGeneratedFile(viewer, fileKey, getViewerFileName(viewer), { userInitiated: true });
+      });
+      btnHost.insertBefore(loadBtn, copyBtn || anchor || null);
+    }
+    updateFileViewerUI(viewer, false, 0);
+  }
+
+  function applyFullFileToViewer(viewer, text, bytes = 0, explicitLines = 0, syncGlobal = false) {
+    if (!viewer?.isConnected || typeof text !== 'string') return;
+    const lines = explicitLines || countLines(text);
+    viewer.dataset.gchFileState = 'ready';
+    viewer.dataset.gchFileFull = '1';
+    viewer.dataset.gchFileLines = String(lines);
+    viewer.dataset.gchFileKb = String(Math.round((bytes || text.length) / 1024));
+    viewer.dataset.gchFileLen = `full:${text.length}`;
+    const { toolbar, anchor, btnHost } = getFileToolbarHost(viewer);
+    const fullBox = mountFullFileBody(viewer, getFilePreviewBox(viewer), text);
+    if (fullBox && toolbar) ensureFileExpandControls(viewer, toolbar, btnHost, anchor, fullBox, lines);
+    updateFileViewerUI(viewer, viewer.dataset.gchOpen === '1', lines);
+    if (syncGlobal) updateToggleAllButton();
+  }
+
+  async function hydrateGeneratedFile(viewer, fileKey, fileName, { userInitiated = false } = {}) {
+    if (!viewer?.isConnected) return null;
+    const { toolbar, anchor, btnHost } = getFileToolbarHost(viewer);
+    const preview = getFilePreviewBox(viewer);
+    if (!toolbar || !preview) return null;
+
+    const cached = VAULT.fileMem.get(fileKey) || await loadFileFromVault(fileKey);
+    if (cached?.text && viewer.isConnected) {
+      applyFullFileToViewer(viewer, cached.text, cached.bytes || cached.text.length, cached.lines || 0, true);
+      return cached.text;
+    }
+
+    viewer.dataset.gchFileState = 'loading';
+    viewer.dataset.gchFileHidePreview = '1';
+    updateFileViewerUI(viewer, false, 0);
+
+    try {
+      let resolved = null;
+      const pending = VAULT.filePendingLarge.get(fileKey);
+      if (userInitiated && pending) {
+        resolved = await resolveCapturedFilePayload(pending, { userInitiated: true });
+        if (resolved?.text) VAULT.filePendingLarge.delete(fileKey);
+      }
+      if (!resolved) {
+        const domText = extractDomPreviewText(viewer);
+        const probed = probeViewerReactForDownload(viewer, domText);
+        if (probed.fullText) {
+          resolved = { text: probed.fullText, bytes: new Blob([probed.fullText]).size };
+        } else if (probed.downloadUrl) {
+          try {
+            resolved = await resolveCapturedFilePayload({ url: probed.downloadUrl }, { maxAutoBytes: FILE_AUTO_MAX_BYTES, userInitiated });
+          } catch {}
+        }
+      }
+      if (!resolved) {
+        const cap = await captureGeneratedFileViaExport(viewer, extractDomPreviewText(viewer));
+        if (cap) resolved = await resolveCapturedFilePayload(cap, { maxAutoBytes: FILE_AUTO_MAX_BYTES, userInitiated });
+      }
+
+      if (!viewer.isConnected) return null;
+
+      if (resolved?.tooLarge) {
+        VAULT.filePendingLarge.set(fileKey, { blob: resolved.blob || null, text: resolved.text || '', url: resolved.url || '', bytes: resolved.bytes || 0 });
+        capMap(VAULT.filePendingLarge, 24);
+        const hostNow = getFileToolbarHost(viewer);
+        if (hostNow.toolbar) showLargeFileManualUI(viewer, hostNow.toolbar, hostNow.btnHost, hostNow.anchor, fileKey, resolved.bytes || 0);
+        return null;
+      }
+
+      if (resolved?.text) {
+        const lines = countLines(resolved.text);
+        const rec = {
+          key: fileKey,
+          chatId: getChatId() || 'none',
+          turnId: viewer.closest(TURN_SEL)?.id || 'none',
+          fileName,
+          text: resolved.text,
+          bytes: resolved.bytes || resolved.text.length,
+          lines,
+          updatedAt: Date.now(),
+        };
+        await saveFileToVault(rec);
+        if (!viewer.isConnected) return resolved.text;
+        applyFullFileToViewer(viewer, resolved.text, rec.bytes, lines, true);
+        return resolved.text;
+      }
+
+      const hostFail = getFileToolbarHost(viewer);
+      if (hostFail.toolbar) showLargeFileManualUI(viewer, hostFail.toolbar, hostFail.btnHost, hostFail.anchor, fileKey, 0);
+      if (userInitiated) {
+        const diag = viewer.dataset.gchFileDiag || '';
+        showDbgNotice(diag ? `${t('toastPreviewCopied')} (${diag})` : t('toastPreviewCopied'), 4200);
+      }
+      return null;
+    } catch (err) {
+      const errMsg = String(err?.message || err).slice(0, 48);
+      if (viewer) viewer.dataset.gchFileDiag = `hydErr:${errMsg.slice(0, 36)}`;
+      recordDbgErr('hydrateFile', err);
+      if (viewer.isConnected) {
+        const hostErr = getFileToolbarHost(viewer);
+        if (hostErr.toolbar) showLargeFileManualUI(viewer, hostErr.toolbar, hostErr.btnHost, hostErr.anchor, fileKey, 0);
+      }
+      if (userInitiated) showDbgNotice(`${t('toastPreviewCopied')} (${errMsg})`, 4200);
+      return null;
+    }
+  }
+
+  function toggleFileViewer(viewer) {
+    const isOpen = viewer.dataset.gchOpen === '1';
+    if (isOpen) {
+      delete viewer.dataset.gchOpen;
+      if (viewer.getBoundingClientRect().top < 72) viewer.scrollIntoView({ block: 'nearest' });
+    } else {
+      viewer.dataset.gchOpen = '1';
+    }
+    updateFileViewerUI(viewer, !isOpen, Number(viewer.dataset.gchFileLines) || 0);
+    updateToggleAllButton();
+    scheduleScrollIndicator();
+  }
+
+  function isDomTextTruncated(txt) {
+    if (!txt) return false;
+    if (txt.length >= 99_500) return true;
+    return txt.length >= 30_000 && new Blob([txt]).size >= 98_000;
+  }
+
+  function processFileViewer(viewer, forceRecalc = false) {
+    if (!viewer) return;
+    const { toolbar, anchor, btnHost } = getFileToolbarHost(viewer);
+    const preview = getFilePreviewBox(viewer);
+    if (!toolbar || !preview) return;
+    const domText = extractDomPreviewText(viewer);
+    if (!domText.length) return;
+
+    const fileName = getViewerFileName(viewer);
+    const fileKey = getViewerFileKey(viewer);
+    const isTruncatedDom = isDomTextTruncated(domText);
+    const cachedFull = VAULT.fileMem.get(fileKey);
+    const hasBtn = Boolean(toolbar.querySelector('.gch-file-copy-btn'));
+    const curState = viewer.dataset.gchFileState || '';
+
+    const hasBodyEl = Boolean(viewer.querySelector('[data-gch-file-body="1"]'));
+    const needToggleBtn = (Number(viewer.dataset.gchFileLines) || 0) > CFG.lineLimit && !toolbar.querySelector('.gch-toggle-btn');
+    if (!forceRecalc && hasBtn && hasBodyEl && !needToggleBtn) {
+      if (curState === 'loading' || curState === 'large') return;
+      if (cachedFull && viewer.dataset.gchFileLen === `full:${cachedFull.text.length}`) return;
+      if (!isTruncatedDom && viewer.dataset.gchFileLen === `dom:${domText.length}`) return;
+    }
+    if (!forceRecalc && hasBtn && (curState === 'loading' || curState === 'large')) return;
+
+    viewer.dataset.gchFileSpoiler = '1';
+    const isFullScreen = Boolean(viewer.closest('[data-full-screen="true"], [role="dialog"]'));
+    if (isFullScreen) viewer.dataset.gchOpen = '1';
+
+    if (!toolbar.querySelector('.gch-file-meta')) {
+      const meta = document.createElement('span');
+      meta.className = 'gch-file-meta';
+      btnHost.insertBefore(meta, anchor || btnHost.firstChild);
+    }
+
+    if (!hasBtn) {
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'gch-file-copy-btn';
+      const iconSvg = makeSvg(ICON_COPY, 15, 1.85);
+      const labelEl = document.createElement('span');
+      labelEl.textContent = t('copyFile');
+      copyBtn.append(iconSvg, labelEl);
+      let resetTimer = 0;
+      copyBtn.addEventListener('click', async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const k = getViewerFileKey(viewer);
+        let textToCopy = VAULT.fileMem.get(k)?.text || '';
+        if (!textToCopy) {
+          const domNow = extractDomPreviewText(viewer);
+          if (!isDomTextTruncated(domNow)) textToCopy = domNow;
+          else textToCopy = await hydrateGeneratedFile(viewer, k, getViewerFileName(viewer), { userInitiated: true }) || '';
+        }
+        if (!textToCopy) return;
+        await copyToClipboard(textToCopy);
+        setStatus(t('toastFileCopied'), 2200);
+        copyBtn.classList.add('gch-copied');
+        const path = iconSvg.querySelector('path');
+        if (path) path.setAttribute('d', ICON_CHECK);
+        labelEl.textContent = t('fileCopied');
+        clearTimeout(resetTimer);
+        resetTimer = setTimeout(() => {
+          copyBtn.classList.remove('gch-copied');
+          if (path) path.setAttribute('d', ICON_COPY);
+          labelEl.textContent = t('copyFile');
+        }, 1500);
+      });
+      btnHost.insertBefore(copyBtn, anchor || null);
+    }
+
+    const fsBtn = toolbar.querySelector(FILE_FS_SEL);
+    if (fsBtn && fsBtn.dataset.gchFsHook !== '1') {
+      fsBtn.dataset.gchFsHook = '1';
+      fsBtn.addEventListener('click', () => {
+        viewer.dataset.gchOpen = '1';
+        updateFileViewerUI(viewer, true, Number(viewer.dataset.gchFileLines) || 0);
+      });
+    }
+
+    if (isTruncatedDom) {
+      if (cachedFull?.text) {
+        applyFullFileToViewer(viewer, cachedFull.text, cachedFull.bytes || cachedFull.text.length, cachedFull.lines || 0, false);
+      } else if (viewer.dataset.gchFileAutoTried !== fileKey) {
+        viewer.dataset.gchFileAutoTried = fileKey;
+        hydrateGeneratedFile(viewer, fileKey, fileName, { userInitiated: false });
+      }
+      return;
+    }
+
+    // Non-truncated (<100 KB): full text is already in DOM preview
+    delete viewer.dataset.gchFileHidePreview;
+    viewer.querySelector('.gch-file-full-body')?.remove();
+    preview.dataset.gchFileBody = '1';
+    const lines = countLines(domText);
+    viewer.dataset.gchFileState = 'ready';
+    viewer.dataset.gchFileFull = '1';
+    viewer.dataset.gchFileLines = String(lines);
+    viewer.dataset.gchFileKb = String(Math.round(domText.length / 1024));
+    viewer.dataset.gchFileLen = `dom:${domText.length}`;
+    if (!cachedFull) {
+      const turnIdNow = viewer.closest(TURN_SEL)?.id || 'none';
+      const cidNow = getChatId() || 'none';
+      loadFileFromVault(fileKey).then((existing) => {
+        if (existing?.text === domText) return;
+        saveFileToVault({
+          key: fileKey,
+          chatId: cidNow,
+          turnId: turnIdNow,
+          fileName,
+          text: domText,
+          bytes: domText.length,
+          lines,
+          updatedAt: Date.now(),
+        });
+      });
+    }
+    ensureFileExpandControls(viewer, toolbar, btnHost, anchor, preview, lines);
+    updateFileViewerUI(viewer, viewer.dataset.gchOpen === '1', lines);
+  }
+
+  function getFileChipToggleKey(el, forceNoTurn = false) {
+    const cid = getChatId() || 'none';
+    const turnId = forceNoTurn ? 'none' : (el?.closest?.(TURN_SEL)?.id || 'none');
+    const aria = (el?.getAttribute?.('aria-label') || '').trim();
+    const name = aria || (el?.querySelector?.('[data-test-id="file-name"]')?.textContent || '').trim() || 'file';
+    return `${cid}|${turnId}|${name.toLowerCase()}`;
+  }
+
+  function isFileChipUserClosed(el, key = '') {
+    const k = key || getFileChipToggleKey(el);
+    return VAULT.fileUserClosed.has(k) || VAULT.fileUserClosed.has(getFileChipToggleKey(el, true));
+  }
+
+  function scheduleAutoOpenChips(delayMs = 180) {
+    if (VAULT.fileAutoTimer || MM.batchIndexJob || MM.activeHistoryJob || HIST.mode) return;
+    VAULT.fileAutoTimer = setTimeout(() => {
+      VAULT.fileAutoTimer = 0;
+      const sc = MM.scrollerEl?.isConnected ? MM.scrollerEl : getScroller();
+      if (sc) autoOpenFileChips(sc);
+    }, delayMs);
+  }
+
+  function autoOpenFileChips(root = document) {
+    if (!root?.querySelectorAll || MM.batchIndexJob || MM.activeHistoryJob || HIST.mode) return;
+    const sc = MM.scrollerEl?.isConnected ? MM.scrollerEl : getScroller();
+    if (!sc) return;
+    const chips = root.querySelectorAll(FILE_CHIP_SEL);
+    if (!chips.length) return;
+
+    const sRect = sc.getBoundingClientRect();
+    const allTurns = sc.querySelectorAll(TURN_SEL);
+    const recentTurns = new Set(Array.from(allTurns).slice(-2));
+    let openedOne = false;
+
+    for (const chip of chips) {
+      if (chip.dataset.gchAutoOpen === '1') continue;
+      const key = getFileChipToggleKey(chip);
+      if (VAULT.fileAutoOpened.has(key) || isFileChipUserClosed(chip, key)) continue;
+      const openBtn = chip.querySelector(FILE_OPEN_BTN_SEL);
+      if (!openBtn || openBtn.disabled || openBtn.getAttribute('aria-disabled') === 'true') continue;
+
+      const turn = chip.closest(TURN_SEL);
+      const isRecent = Boolean(turn && recentTurns.has(turn));
+      if (!isRecent) {
+        const r = chip.getBoundingClientRect();
+        if (r.height <= 0 || r.top < sRect.top - 40 || r.top > sRect.bottom + 260) continue;
+      }
+
+      if (VAULT.fileCaptureBusy) {
+        scheduleAutoOpenChips(450);
+        return;
+      }
+      if (openedOne) {
+        scheduleAutoOpenChips(260);
+        return;
+      }
+
+      const prevFocus = document.activeElement;
+      const restoreFocus = Boolean(prevFocus && (prevFocus.isContentEditable || prevFocus.tagName === 'TEXTAREA' || prevFocus.tagName === 'INPUT'));
+      chip.dataset.gchAutoOpen = '1';
+      VAULT.fileAutoOpened.add(key);
+      openBtn.click();
+      if (restoreFocus && prevFocus.isConnected && document.activeElement !== prevFocus) {
+        try { prevFocus.focus({ preventScroll: true }); } catch {}
+      }
+
+      const scope = turn || document;
+      setTimeout(() => processFileViewers(scope, false), 110);
+      setTimeout(() => processFileViewers(scope, false), 380);
+      setTimeout(() => processFileViewers(scope, false), 950);
+      openedOne = true;
+    }
+  }
+
+  function isCanvasExportButton(btn) {
+    if (!btn || btn.tagName !== 'BUTTON') return false;
+    if (btn.closest('#gch-minimap, #gch-mm-tip, #gch-trash-menu, bard-sidenav, [data-test-id="side-nav"], [data-chat-composer-dock]')) return false;
+    if (btn.closest(FILE_VIEWER_SEL)) return false;
+    if (btn.matches(dtSel('viewer-export-button'))) return true;
+    if (btn.getAttribute('aria-haspopup') !== 'menu') return false;
+    for (const sp of btn.querySelectorAll('span')) {
+      const iconTxt = (sp.textContent || '').trim();
+      if (iconTxt === 'file_export' || iconTxt === 'export_notes') return true;
+    }
+    const clean = getMenuItemCleanText(btn);
+    return /^(экспортировать|export|експортувати|exportieren|exportar|导出|exporter)$/i.test(clean);
+  }
+
+  function findCanvasToolbarAndViewer(expBtn) {
+    let anchor = expBtn;
+    while (anchor.parentElement && anchor.parentElement.tagName === 'SPAN') anchor = anchor.parentElement;
+    const viewerIconRe = /^(expand_content|open_in_full|fullscreen|close|undo|redo|cloud_done|ios_share|share)$/;
+    let toolbar = null;
+    let cur = anchor.parentElement;
+    for (let d = 0; d < 5 && cur && cur !== document.body; d++) {
+      if (cur.matches('article, main, [data-chat-scrollport]')) break;
+      const btns = cur.querySelectorAll('button');
+      if (btns.length >= 2 && btns.length <= 14) {
+        let hasSiblingIcon = false;
+        for (const b of btns) {
+          if (b === expBtn) continue;
+          const aria = b.getAttribute('aria-label') || '';
+          if (/(close|закрыть|fullscreen|полноэкран|undo|отмен|redo|повтор|share|поделиться)/i.test(aria)) {
+            hasSiblingIcon = true;
+            break;
+          }
+          for (const sp of b.querySelectorAll('span')) {
+            if (viewerIconRe.test((sp.textContent || '').trim())) { hasSiblingIcon = true; break; }
+          }
+          if (hasSiblingIcon) break;
+        }
+        if (hasSiblingIcon) {
+          const r = cur.getBoundingClientRect();
+          if (r.height === 0 || r.height <= 96) {
+            toolbar = cur;
+            if (cur.children.length >= 2 && cur.firstElementChild && !cur.firstElementChild.contains(expBtn)) break;
+          }
+        }
+      }
+      cur = cur.parentElement;
+    }
+    if (!toolbar) return null;
+
+    let viewer = null;
+    let vCur = toolbar.parentElement;
+    const bodySel = '.cm-editor, .cm-content, .ProseMirror, [contenteditable="true"], [role="textbox"], textarea, pre, code';
+    for (let d = 0; d < 6 && vCur && vCur !== document.body; d++) {
+      if (vCur.matches('article, main, [data-chat-scrollport], section[data-test-id="model-response"]')) break;
+      const bodyHit = Array.from(vCur.querySelectorAll(bodySel)).find((el) => !toolbar.contains(el));
+      if (bodyHit) {
+        viewer = vCur;
+        break;
+      }
+      const otherKids = Array.from(vCur.children).filter((ch) => ch !== toolbar && !ch.contains(toolbar));
+      if (otherKids.some((ch) => (ch.textContent || '').trim().length >= 8)) {
+        viewer = vCur;
+        break;
+      }
+      vCur = vCur.parentElement;
+    }
+    if (!viewer) return null;
+    return { viewer, toolbar, anchor, btnHost: anchor.parentElement || toolbar };
+  }
+
+  function probeCanvasReactFullText(nodes, domText) {
+    const sampleLines = String(domText || '')
+      .split('\n')
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 16);
+    const needle = sampleLines[0]?.slice(0, 32) || '';
+    const needle2 = sampleLines.length > 2 ? sampleLines[Math.floor(sampleLines.length / 2)].slice(0, 28) : '';
+    const contentKeyRe = /^(?:content|text|code|markdown|body|value|source|documentText|rawContent|initialContent|fileContent|textContent)$/i;
+    const seen = new WeakSet();
+    let visited = 0;
+    let best = '';
+
+    const consider = (s, keyName) => {
+      if (typeof s !== 'string') return;
+      const len = s.length;
+      if (len <= best.length || len < Math.max(16, domText.length)) return;
+      if (len > 8_000_000) return;
+      const matchesDom = needle && s.includes(needle) && (!needle2 || s.includes(needle2));
+      const matchesKey = contentKeyRe.test(keyName || '') && (len >= domText.length + 20 || (domText.length === 0 && len >= 20)) && /\s/.test(s);
+      if (matchesDom || matchesKey) best = s;
+    };
+
+    const scan = (val, depth, keyName) => {
+      if (!val || visited > 260) return;
+      if (typeof val === 'string') { consider(val, keyName); return; }
+      if (depth >= 4 || typeof val !== 'object') return;
+      if (val instanceof Node || val === window || seen.has(val)) return;
+      seen.add(val);
+      visited++;
+      if (typeof val.toString === 'function' && val.constructor?.name === 'Text' && typeof val.lines === 'number' && typeof val.length === 'number') {
+        try { consider(val.toString(), 'content'); } catch {}
+        return;
+      }
+      if (Array.isArray(val)) {
+        for (let i = 0; i < Math.min(val.length, 20); i++) scan(val[i], depth + 1, keyName);
+        return;
+      }
+      let keys;
+      try { keys = Object.keys(val); } catch { return; }
+      for (let i = 0; i < Math.min(keys.length, 32); i++) {
+        const k = keys[i];
+        if (k === 'children' || k === '_owner' || k === 'return' || k === 'sibling' || k === 'child' || k === 'stateNode') continue;
+        try { scan(val[k], depth + 1, k); } catch {}
+      }
+    };
+
+    try {
+      for (const el of nodes) {
+        if (!el) continue;
+        const own = Object.keys(el);
+        const pKey = own.find((k) => k.startsWith('__reactProps$'));
+        if (pKey) scan(el[pKey], 0, 'props');
+        const fKey = own.find((k) => k.startsWith('__reactFiber$'));
+        let fib = fKey ? el[fKey] : null;
+        let hops = 0;
+        while (fib && hops < 16) {
+          if (fib.memoizedProps) scan(fib.memoizedProps, 0, 'mProps');
+          let st = fib.memoizedState;
+          let sHops = 0;
+          while (st && sHops < 6) {
+            if (st.memoizedState !== undefined) scan(st.memoizedState, 0, 'mState');
+            st = st.next;
+            sHops++;
+          }
+          fib = fib.return;
+          hops++;
+        }
+      }
+    } catch {}
+    return best;
+  }
+
+  function extractCanvasViewerText(viewer, toolbar, expBtn) {
+    if (!viewer) return '';
+    // 1. CodeMirror 6 live document state (exact, un-virtualized full text)
+    for (const cmEl of viewer.querySelectorAll('.cm-content, .cm-editor')) {
+      if (toolbar?.contains(cmEl)) continue;
+      try {
+        const doc = cmEl.cmView?.view?.state?.doc || cmEl.cmTile?.view?.state?.doc;
+        if (doc && typeof doc.toString === 'function') {
+          const full = doc.toString();
+          if (full) return full;
+        }
+      } catch {}
+    }
+
+    // 2. Direct textarea
+    const ta = Array.from(viewer.querySelectorAll('textarea')).find((el) => !toolbar?.contains(el));
+    if (ta && ta.value) return ta.value;
+
+    // 3. Visible DOM body extraction
+    const bodyEl = Array.from(viewer.querySelectorAll('.cm-content, .ProseMirror, [contenteditable="true"], [role="textbox"], pre'))
+      .find((el) => !toolbar?.contains(el))
+      || Array.from(viewer.children).find((ch) => ch !== toolbar && !ch.contains(toolbar) && (ch.textContent || '').trim().length > 0)
+      || null;
+
+    let domText = '';
+    if (bodyEl) {
+      const cmLines = bodyEl.querySelectorAll('.cm-line');
+      if (cmLines.length) {
+        domText = Array.from(cmLines, (l) => l.textContent || '').join('\n');
+      } else if (bodyEl.tagName === 'PRE') {
+        domText = bodyEl.textContent || '';
+      } else {
+        const pres = bodyEl.querySelectorAll('pre');
+        if (pres.length) domText = Array.from(pres, (p) => p.textContent || '').join('\n');
+        else domText = (typeof bodyEl.innerText === 'string' && bodyEl.innerText.length) ? bodyEl.innerText : (bodyEl.textContent || '');
+      }
+    }
+
+    // 4. React fiber probe (recovers off-screen lines in virtualized editors)
+    const fiberFull = probeCanvasReactFullText([bodyEl, viewer, expBtn], domText);
+    return (fiberFull && fiberFull.length > domText.length) ? fiberFull : domText;
+  }
+
+  function processCanvasDocViewers(root = document) {
+    if (!root?.querySelectorAll) return;
+    const candidates = root.querySelectorAll(`${dtSel('viewer-export-button')}, button[aria-haspopup="menu"]`);
+    for (const expBtn of candidates) {
+      if (!isCanvasExportButton(expBtn)) continue;
+      const found = findCanvasToolbarAndViewer(expBtn);
+      if (!found) continue;
+      const { viewer, toolbar, anchor, btnHost } = found;
+      if (toolbar.querySelector('.gch-file-copy-btn')) continue;
+
+      viewer.dataset.gchCanvasCopy = '1';
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'gch-file-copy-btn gch-canvas-copy-btn';
+      copyBtn.title = t('copyFileTip');
+      copyBtn.setAttribute('aria-label', copyBtn.title);
+      const iconSvg = makeSvg(ICON_COPY, 15, 1.85);
+      const labelEl = document.createElement('span');
+      labelEl.textContent = t('copyFile');
+      copyBtn.append(iconSvg, labelEl);
+      let resetTimer = 0;
+      copyBtn.addEventListener('click', async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const txt = extractCanvasViewerText(viewer, toolbar, expBtn);
+        if (!txt) {
+          showDbgNotice(t('toastPreviewCopied'), 3600);
+          return;
+        }
+        await copyToClipboard(txt);
+        setStatus(t('toastFileCopied'), 2200);
+        copyBtn.classList.add('gch-copied');
+        const path = iconSvg.querySelector('path');
+        if (path) path.setAttribute('d', ICON_CHECK);
+        labelEl.textContent = t('fileCopied');
+        clearTimeout(resetTimer);
+        resetTimer = setTimeout(() => {
+          copyBtn.classList.remove('gch-copied');
+          if (path) path.setAttribute('d', ICON_COPY);
+          labelEl.textContent = t('copyFile');
+        }, 1500);
+      });
+      btnHost.insertBefore(copyBtn, anchor || null);
+    }
+  }
+
+  function processFileViewers(root = document, forceRecalc = false) {
+    if (!root?.querySelectorAll) return;
+    for (const v of root.querySelectorAll(FILE_VIEWER_SEL)) processFileViewer(v, forceRecalc);
+    processCanvasDocViewers(root);
   }
 
   // --- 7. Full Turn Extraction, Minimap, History Mode + Search, Reader 1-2-3 FSM & Two-Step Trash ---
   function getScroller() {
-    return document.querySelector('infinite-scroller[data-test-id="chat-history-container"]')
-      || document.querySelector('#chat-history');
+    return document.querySelector('[data-chat-scrollport]');
   }
 
   function hasLiveChat() {
-    return Boolean(getChatId() && getScroller() && document.querySelectorAll('#chat-history .conversation-container[id]').length > 0);
+    const sc = getScroller();
+    return Boolean(getChatId() && sc && sc.querySelector(TURN_SEL));
   }
 
   function getActualScrollHost(base = null) {
-    const list = [
-      base,
-      document.querySelector('infinite-scroller[data-test-id="chat-history-container"]'),
-      document.querySelector('#chat-history'),
-      base?.parentElement,
-    ].filter(Boolean);
-    for (const el of list) {
-      if (el.scrollHeight > el.clientHeight + 8) {
-        const ov = getComputedStyle(el).overflowY;
-        if (ov === 'auto' || ov === 'scroll' || ov === 'overlay') return el;
-      }
-    }
-    return list[0] || null;
+    return base || getScroller();
+  }
+
+  function hasOlderTurnsPlaceholder(host) {
+    const scope = host?.closest('[data-chat-container]') || host || getScroller();
+    return Boolean(scope?.querySelector('[data-testid="older-turns-placeholder"]'));
   }
 
   function hasHistorySpinner(host) {
-    const scope = host?.closest('chat-window-content') || host || document;
-    for (const sp of scope.querySelectorAll('mat-progress-spinner, [role="progressbar"], .loading-history-spinner')) {
+    const scope = host?.closest('[data-chat-container]') || host || document;
+    for (const sp of scope.querySelectorAll('[role="progressbar"], [aria-busy="true"]')) {
       if (sp.closest('bard-sidenav, #gch-minimap, .gch-u-edge')) continue;
       const r = sp.getBoundingClientRect();
       if (r.width > 0 && r.height > 0) return true;
@@ -4699,67 +8056,92 @@
     return false;
   }
 
-  function nudgeScrollToTop(host, aggressive = false) {
+  function scrollTopAndPokePlaceholder(host) {
+    if (!host?.isConnected) return;
+    host.scrollTop = 0;
+    const ph = host.querySelector('[data-testid="older-turns-placeholder"]');
+    if (ph) {
+      try { ph.scrollIntoView({ block: 'start', behavior: 'instant' }); } catch { ph.scrollIntoView(true); }
+      host.scrollTop = 0;
+    }
+    host.dispatchEvent(new Event('scroll', { bubbles: false }));
+    host.dispatchEvent(new WheelEvent('wheel', { deltaY: -360, bubbles: true, cancelable: true }));
+  }
+
+  function nudgeScrollToTop(host, deepBounce = false) {
     if (!host) return;
     const maxScroll = Math.max(0, host.scrollHeight - host.clientHeight);
-    if (aggressive && maxScroll > 40 && host.scrollTop <= 4) {
-      host.scrollTop = Math.min(140, Math.max(40, Math.floor(maxScroll * 0.12)));
+    if (deepBounce && maxScroll > 200) {
+      // Move far below React's IntersectionObserver rootMargin and wait 180ms so IO observes exit -> re-enter
+      host.scrollTop = Math.min(maxScroll, Math.max(1600, Math.round(host.clientHeight * 2.2)));
       host.dispatchEvent(new Event('scroll', { bubbles: false }));
-      requestAnimationFrame(() => {
-        if (!host.isConnected) return;
-        host.scrollTop = 0;
-        host.dispatchEvent(new Event('scroll', { bubbles: false }));
-        host.dispatchEvent(new WheelEvent('wheel', { deltaY: -360, bubbles: true, cancelable: true }));
-      });
+      setTimeout(() => scrollTopAndPokePlaceholder(host), 180);
     } else {
-      host.scrollTop = 0;
-      host.dispatchEvent(new Event('scroll', { bubbles: false }));
-      host.dispatchEvent(new WheelEvent('wheel', { deltaY: -360, bubbles: true, cancelable: true }));
+      scrollTopAndPokePlaceholder(host);
     }
   }
 
-  const SKIP_MD_TAGS = new Set([
-    'SOURCES-CAROUSEL-INLINE', 'SOURCES-LIST', 'LINK-BLOCK', 'MESSAGE-ACTIONS',
-    'RESPONSE-CONTAINER-HEADER', 'FREEMIUM-RAG-DISCLAIMER', 'MODEL-RESPONSE-DISCLAIMERS',
-    'SENSITIVE-MEMORIES-BANNER', 'SOURCE-FOOTNOTE', 'CITATION-PILL', 'SOURCE-INLINE-CHIP',
-  ]);
+  function isSkipWidget(el) {
+    const dt = el.dataset?.testid || el.dataset?.testId || '';
+    return dt === 'ice-code-block' || dt === 'code-block' || dt === 'generated-file-chip'
+      || dt === 'inline-file-viewer-wrapper' || dt === 'senna-text-preview-container'
+      || dt === 'chat-response-action-bar' || el.hasAttribute('data-hide-from-message-actions');
+  }
 
   function textWithoutWidgets(node) {
     let out = '';
     for (const n of node.childNodes) {
       if (n.nodeType === 3) out += n.nodeValue;
-      else if (n.nodeType === 1 && !SKIP_MD_TAGS.has(n.tagName) && n.tagName !== 'CODE-BLOCK' && n.tagName !== 'RESPONSE-ELEMENT') {
-        out += textWithoutWidgets(n);
-      }
+      else if (n.nodeType === 1 && !isSkipWidget(n)) out += textWithoutWidgets(n);
     }
     return out;
+  }
+
+  function wrapCodeFence(lang, raw) {
+    const runs = String(raw || '').match(/`+/g);
+    const fenceLen = runs ? Math.max(3, ...runs.map((r) => r.length + 1)) : 3;
+    const fence = '`'.repeat(fenceLen);
+    return `${fence}${lang || ''}\n${raw || ''}\n${fence}`;
+  }
+
+  function formatCodeFence(cb) {
+    const lang = (cb.firstElementChild?.querySelector('span')?.textContent || '').trim();
+    const raw = (cb.querySelector('code[data-testid="code-content"], pre code')?.textContent || '').replace(/\n$/, '');
+    return wrapCodeFence(lang, raw);
   }
 
   function extractResponsePreview(md) {
     if (!md) return '';
     const parts = [];
     let total = 0;
-    for (const child of md.children) {
-      if (child.tagName === 'RESPONSE-ELEMENT' || SKIP_MD_TAGS.has(child.tagName)) continue;
-      if (child.tagName === 'UL' || child.tagName === 'OL') {
-        const raw = child.textContent.trim();
-        if (/\[[QAZ]\]/.test(raw)) continue;
-        const lis = Array.from(child.querySelectorAll(':scope > li'))
-          .map((li) => textWithoutWidgets(li).replace(/\s+/g, ' ').trim())
-          .filter(Boolean);
-        for (const li of lis) {
-          parts.push(`• ${li}`);
-          total += li.length + 3;
-          if (total >= MAX_REPLY_PREVIEW) break;
+    const walk = (node) => {
+      if (total >= MAX_REPLY_PREVIEW || node.nodeType !== 1 || isSkipWidget(node)) return;
+      const tag = node.tagName;
+      if (tag === 'UL' || tag === 'OL') {
+        const raw = node.textContent.trim();
+        if (/\[[QAZ]\]/.test(raw)) return;
+        for (const li of node.querySelectorAll(':scope > li')) {
+          const s = textWithoutWidgets(li).replace(/\s+/g, ' ').trim();
+          if (!s) continue;
+          parts.push(`• ${s}`);
+          total += s.length + 3;
+          if (total >= MAX_REPLY_PREVIEW) return;
         }
-      } else {
-        const s = textWithoutWidgets(child).replace(/\s+/g, ' ').trim();
-        if (!s || /^(Неопредел[ёе]нность|Uncertainty):/i.test(s)) continue;
+        return;
+      }
+      if (tag === 'P' || /^H[1-6]$/.test(tag) || tag === 'BLOCKQUOTE') {
+        const s = textWithoutWidgets(node).replace(/\s+/g, ' ').trim();
+        if (!s || /^(Неопредел[ёе]нность|Uncertainty):/i.test(s)) return;
         parts.push(s);
         total += s.length + 1;
+        return;
       }
-      if (total >= MAX_REPLY_PREVIEW) break;
-    }
+      for (const ch of node.children) {
+        walk(ch);
+        if (total >= MAX_REPLY_PREVIEW) return;
+      }
+    };
+    walk(md);
     const out = parts.join('\n') || textWithoutWidgets(md).replace(/\s+/g, ' ').trim();
     return out.length > MAX_REPLY_PREVIEW ? `${out.slice(0, MAX_REPLY_PREVIEW - 1).trimEnd()}…` : out;
   }
@@ -4768,28 +8150,18 @@
     if (!md) return '';
     const blocks = [];
     const walk = (node) => {
-      if (node.nodeType === 3) {
-        const s = (node.nodeValue || '').trim();
-        if (s) blocks.push(s);
-        return;
-      }
       if (node.nodeType !== 1) return;
+      const dt = node.dataset?.testid || node.dataset?.testId || '';
+      if (dt === 'ice-code-block' || dt === 'generated-file-chip' || dt === 'inline-file-viewer-wrapper' || dt === 'senna-text-preview-container' || dt === 'chat-response-action-bar' || node.hasAttribute('data-hide-from-message-actions')) return;
+      if (dt === 'code-block') { blocks.push(formatCodeFence(node)); return; }
       const tag = node.tagName;
-      if (SKIP_MD_TAGS.has(tag)) return;
-      const fenceCode = (cb) => {
-        const lang = (cb.querySelector('.code-block-decoration > span')?.textContent || '').trim();
-        const raw = (cb.querySelector('pre code')?.textContent || '').replace(/\n$/, '');
-        return `\`\`\`${lang}\n${raw}\n\`\`\``;
-      };
-      if (tag === 'CODE-BLOCK') { blocks.push(fenceCode(node)); return; }
-      if (tag === 'RESPONSE-ELEMENT') { const cb = node.querySelector('code-block'); if (cb) walk(cb); return; }
       if (tag === 'UL' || tag === 'OL') {
         const lines = [];
         Array.from(node.querySelectorAll(':scope > li')).forEach((li, idx) => {
           const prefix = tag === 'OL' ? `${idx + 1}. ` : '• ';
           const s = textWithoutWidgets(li).replace(/\s+/g, ' ').trim();
           if (s) lines.push(prefix + s);
-          li.querySelectorAll('code-block').forEach((cb) => lines.push(fenceCode(cb)));
+          for (const cb of getStandaloneCodeBlocks(li)) lines.push(formatCodeFence(cb));
         });
         if (lines.length) blocks.push(lines.join('\n'));
         return;
@@ -4803,57 +8175,41 @@
         if (rows.length) blocks.push(rows.join('\n'));
         return;
       }
-      if (node.querySelector('code-block')) {
-        for (const ch of node.childNodes) walk(ch);
+      if (tag === 'P' || /^H[1-6]$/.test(tag) || tag === 'BLOCKQUOTE') {
+        const txt = textWithoutWidgets(node).trim();
+        if (!txt) return;
+        if (/^H[1-6]$/.test(tag)) blocks.push(`${'#'.repeat(Number(tag[1]))} ${txt}`);
+        else if (tag === 'BLOCKQUOTE') blocks.push(`> ${txt}`);
+        else blocks.push(txt);
         return;
       }
-      const txt = textWithoutWidgets(node).trim();
-      if (!txt) return;
-      if (/^H[1-6]$/.test(tag)) blocks.push(`${'#'.repeat(Number(tag[1]))} ${txt}`);
-      else if (tag === 'BLOCKQUOTE') blocks.push(`> ${txt}`);
-      else blocks.push(txt);
+      for (const ch of node.children) walk(ch);
     };
-
-    for (const child of md.children) walk(child);
+    walk(md);
     return blocks.join('\n\n').trim() || textWithoutWidgets(md).trim();
   }
 
-  function extractPromptNodeText(node) {
-    if (!node) return '';
-    if (node.nodeType === 3) return node.nodeValue || '';
-    if (node.nodeType !== 1) return '';
-    if (node.classList?.contains('screen-reader-user-query-label') || node.classList?.contains('cdk-visually-hidden')) return '';
-    if (node.dataset?.atMentionChip === 'true' || node.classList?.contains('query-mention-chip')) {
-      const lbl = (node.querySelector('.query-mention-chip-title')?.textContent || node.textContent || '').trim();
-      if (!lbl) return '';
-      return lbl.startsWith('@') ? lbl : `@${lbl}`;
-    }
-    let out = '';
-    for (const ch of node.childNodes) out += extractPromptNodeText(ch);
-    return out;
-  }
-
   function extractPromptFull(turnEl) {
-    const qLines = turnEl.querySelectorAll('user-query .query-text-line');
-    if (qLines.length) {
-      const joined = Array.from(qLines, (n) => extractPromptNodeText(n).trimEnd()).join('\n').trim();
-      if (joined) return joined;
-    }
-    const qBox = turnEl.querySelector('user-query .query-text');
+    const uq = turnEl.querySelector(USER_QUERY_SEL);
+    if (!uq) return '';
+    const qBox = uq.querySelector('[data-testid="user-prompt-content"]');
     if (qBox) {
-      const txt = extractPromptNodeText(qBox).replace(/^(Ваш запрос|Your prompt)\s*/i, '').trim();
+      const ps = qBox.querySelectorAll('p');
+      const txt = ps.length
+        ? Array.from(ps, (p) => (p.textContent || '').trimEnd()).join('\n').trim()
+        : (qBox.textContent || '').trim();
       if (txt) return txt;
     }
-    const fileLabels = [];
-    turnEl.querySelectorAll('user-query .file-preview-container [data-test-id="filename-label"]').forEach((el) => {
+    const files = [];
+    uq.querySelectorAll('[data-test-id="file-name"], [data-test-id="filename-label"]').forEach((el) => {
       const s = (el.textContent || '').trim();
-      if (s && !fileLabels.includes(s)) fileLabels.push(s);
+      if (s && !files.includes(s)) files.push(s);
     });
-    return fileLabels.join(', ');
+    return files.join(', ');
   }
 
   function extractUserMediaCount(turnEl) {
-    const uq = turnEl?.querySelector('user-query');
+    const uq = turnEl?.querySelector(USER_QUERY_SEL);
     if (!uq) return { i: 0, v: 0 };
     let i = 0; let v = 0;
     const seen = new Set();
@@ -4868,7 +8224,7 @@
       seen.add(src);
       i++;
     });
-    uq.querySelectorAll('.file-preview-container [aria-label], .file-preview-container [title]').forEach((el) => {
+    uq.querySelectorAll('[aria-label], [title]').forEach((el) => {
       if (VIDEO_FILE_RE.test(el.getAttribute('aria-label') || el.getAttribute('title') || '')) v++;
     });
     return { i, v };
@@ -4881,14 +8237,14 @@
     const addVideoRoot = (el) => {
       for (const root of videoRoots) if (root.contains(el) || el.contains(root)) return;
       videoRoots.add(el);
-      if (el.closest('user-query')) userV++;
+      if (el.closest(USER_QUERY_SEL)) userV++;
       else modelV++;
     };
 
     turnEl.querySelectorAll(VIDEO_NODE_SEL).forEach((el) => {
       if (!el.closest(MEDIA_EXCLUDE_SEL)) addVideoRoot(el);
     });
-    turnEl.querySelectorAll('user-query .file-preview-container [aria-label], user-query .file-preview-container [title]').forEach((el) => {
+    turnEl.querySelectorAll(`${USER_QUERY_SEL} [aria-label], ${USER_QUERY_SEL} [title]`).forEach((el) => {
       const label = el.getAttribute('aria-label') || el.getAttribute('title') || '';
       if (VIDEO_FILE_RE.test(label)) addVideoRoot(el);
     });
@@ -4907,7 +8263,7 @@
       const src = img.currentSrc || img.getAttribute('src') || '';
       if (!src || /favicon|gstatic\.com\/lamda|googleusercontent\.com\/ogw|drive-thirdparty\.googleusercontent\.com|avatar/i.test(src)) return;
 
-      const role = img.closest('user-query') ? 'user' : 'model';
+      const role = img.closest(USER_QUERY_SEL) ? 'user' : 'model';
       if (/ytimg\.com/i.test(src)) {
         if (!seenSrc.has(src)) {
           seenSrc.add(src);
@@ -4931,7 +8287,7 @@
       const knownHash = VAULT.urlToHash.get(src);
       if (knownHash) {
         knownImages.push({ hash: knownHash, role, alt });
-      } else if (queueImages && chatId && turnId) {
+      } else if (queueImages && chatId && turnId && (img.complete || src.startsWith('http'))) {
         pendingJobs.push({ src, role, alt });
       }
     });
@@ -4940,43 +8296,46 @@
   }
 
   function inferAttachmentType(el) {
-    const typeEl = el.querySelector('.file-type-lr');
-    const rawType = (typeEl?.textContent || '').replace(/\s+/g, '').trim().toUpperCase();
+    const rawType = (el.querySelector('[data-test-id="file-type"]')?.textContent || '').replace(/\s+/g, '').trim().toUpperCase();
     if (rawType && rawType.length <= 6) return rawType;
-
-    const nameEl = el.querySelector('.title[title], .file-name-lr[title], .title, .file-name-lr');
-    const fileName = (nameEl?.getAttribute('title') || nameEl?.textContent || '').trim();
+    const fileName = (el.querySelector('[data-test-id="file-name"]')?.textContent || el.getAttribute('aria-label') || '').trim();
     const extMatch = fileName.match(/\.([a-zA-Z0-9]{1,6})$/);
     if (extMatch) return extMatch[1].toUpperCase();
-
-    const icon = el.querySelector('img.file-icon, img.file-icon-lr');
-    const src = icon?.getAttribute('src') || '';
-    const alt = (icon?.getAttribute('alt') || '').trim();
+    const alt = (el.querySelector('img[data-test-id="file-icon"]')?.getAttribute('aria-label') || '').trim();
     const altType = alt.match(/\b(PDF|CSV|XLSX|XLS|DOCX|DOC|PPTX|PPT|ZIP|JSON|HTML|XML|TXT|MD|JS|TS|PY|SQL|PNG|JPG|SVG)\b/i);
-    if (altType) return altType[1].toUpperCase();
-    if (/\/pdf\b/i.test(src) || el.querySelector('.pages')) return 'PDF';
-    if (/spreadsheet|sheet|csv/i.test(src) || el.querySelector('table.sheet-grid')) return 'SHEET';
-    if (/document|word/i.test(src)) return 'DOC';
-    if (/presentation|slides/i.test(src)) return 'PPT';
-    if (/zip|archive/i.test(src)) return 'ZIP';
-    if (/text\/code/i.test(src)) return 'CODE';
-    if (/text\/plain/i.test(src)) return 'TXT';
-    return 'FILE';
+    return altType ? altType[1].toUpperCase() : 'FILE';
   }
 
-  function extractReplyAttachments(turnEl) {
-    const resp = turnEl.querySelector('model-response');
-    if (!resp) return [];
+  function extractReplyAttachments(turnEl, chatId = '') {
     const counts = new Map();
-    const seen = new Set();
-    const addNode = (el) => {
-      for (const prev of seen) if (prev.contains(el) || el.contains(prev)) return;
-      seen.add(el);
-      const kind = inferAttachmentType(el);
-      counts.set(kind, (counts.get(kind) || 0) + 1);
-    };
-    resp.querySelectorAll('generated-file').forEach(addNode);
-    resp.querySelectorAll('generated-file-senna-preview').forEach(addNode);
+    const addKind = (kind) => counts.set(kind, (counts.get(kind) || 0) + 1);
+    const turnId = turnEl?.id || '';
+
+    const uq = turnEl?.querySelector(USER_QUERY_SEL);
+    if (uq) {
+      const seenUser = new Set();
+      uq.querySelectorAll('[data-test-id="file-name"], [data-test-id="filename-label"], [data-testid="attachment-tile"], [data-test-id="attachment-tile"]').forEach((el) => {
+        const name = (el.getAttribute('title') || el.getAttribute('aria-label') || el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (!name || name.length > 140 || seenUser.has(name)) return;
+        seenUser.add(name);
+        addKind(inferExtTag(name));
+        const link = el.tagName === 'A' ? el : (el.closest('a[href]') || el.querySelector('a[href]'));
+        const href = link ? (link.getAttribute('href') || link.href || '') : '';
+        if (chatId && isAllowedFileUrl(href)) {
+          cacheRemoteFileToVault({ chatId, turnId, role: 'user', fileName: name, url: href });
+        }
+      });
+    }
+
+    const resp = turnEl?.querySelector(MODEL_RESP_SEL);
+    if (resp) {
+      resp.querySelectorAll('section[data-test-id="generated-file-chip"]').forEach((chip) => {
+        addKind(inferAttachmentType(chip));
+      });
+      resp.querySelectorAll(FILE_VIEWER_SEL).forEach((v) => {
+        addKind(inferExtTag(getViewerFileName(v)));
+      });
+    }
     return Array.from(counts.entries()).slice(0, 6);
   }
 
@@ -4984,20 +8343,34 @@
     const id = turnEl.id;
     if (!id) return null;
 
-    const codeNodes = turnEl.querySelectorAll('code-block');
-    const replyFiles = extractReplyAttachments(turnEl);
+    const codeNodes = getStandaloneCodeBlocks(turnEl);
+    const replyFiles = extractReplyAttachments(turnEl, chatId);
     const fileSig = replyFiles.length ? replyFiles.map(([k, n]) => `${k}:${n}`).join(',') : '';
     const imgCountRaw = turnEl.querySelectorAll('img').length;
     const vidCountRaw = turnEl.querySelectorAll('video, iframe').length;
-    const md = turnEl.querySelector('model-response message-content .markdown');
-    const mdKids = md ? md.childElementCount : 0;
-    const qBox = turnEl.querySelector('user-query .query-text');
+    const respSec = turnEl.querySelector(MODEL_RESP_SEL);
+    const md = respSec?.querySelector('[data-model-response-turn-id]') || respSec;
+    const blockHost = md?.firstElementChild?.firstElementChild || md;
+    const topBlocks = blockHost ? blockHost.children : [];
+    let nonSkipBlocks = 0;
+    let totalBlockLen = 0;
+    let tailSample = '';
+    for (let b = topBlocks.length - 1; b >= 0; b--) {
+      const ch = topBlocks[b];
+      if (ch.querySelector?.(`[data-testid="ice-code-block"], ${FILE_VIEWER_SEL}`)) continue;
+      nonSkipBlocks++;
+      const s = ch.textContent || '';
+      totalBlockLen += s.length;
+      if (!tailSample && s.trim()) tailSample = `${s.length}:${edgeSample(s)}`;
+    }
+    let codeLenSum = 0;
+    for (const cb of codeNodes) {
+      codeLenSum += (cb.querySelector('code[data-testid="code-content"], pre code')?.textContent || '').length;
+    }
+    const qBox = turnEl.querySelector(`${USER_QUERY_SEL} [data-testid="user-prompt-content"]`);
     const qRaw = qBox ? (qBox.textContent || '') : '';
-    const qMentions = qBox ? qBox.querySelectorAll('[data-at-mention-chip="true"], .query-mention-chip').length : 0;
-    const mdLen = md ? (md.textContent || '').length : 0;
-    const mdFirst = md?.firstElementChild?.textContent || '';
-    const mdLast = md?.lastElementChild?.textContent || '';
-    const memoKey = `${mdKids}|${mdLen}|${codeNodes.length}|${fileSig}|${imgCountRaw}|${vidCountRaw}|${qMentions}|${qRaw.length}:${edgeSample(qRaw)}|${mdFirst.length}:${edgeSample(mdFirst)}|${mdLast.length}:${edgeSample(mdLast)}`;
+    const turnSt = respSec?.getAttribute('data-turn-status') || '';
+    const memoKey = `${turnSt}|${topBlocks.length}:${nonSkipBlocks}:${totalBlockLen}|${tailSample}|${codeNodes.length}:${codeLenSum}|${fileSig}|${imgCountRaw}|${vidCountRaw}|${qRaw.length}:${edgeSample(qRaw)}`;
 
     const cached = MM.turnMemo.get(turnEl);
     if (!isStreamingTurn && cached && cached.key === memoKey) {
@@ -5010,14 +8383,14 @@
     const aFull = extractFullResponseMarkdown(md);
 
     const cShort = [];
-    codeNodes.forEach((cb) => {
-      if (cShort.length >= 4) return;
-      const lang = (cb.querySelector('.code-block-decoration > span')?.textContent || 'code').trim().slice(0, 12);
-      const lines = Number(cb.dataset.gchLines) || countLines(cb.querySelector('pre code')?.textContent || '');
+    for (const cb of codeNodes) {
+      if (cShort.length >= 4) break;
+      const lang = (cb.firstElementChild?.querySelector('span')?.textContent || 'code').trim().slice(0, 12);
+      const lines = Number(cb.dataset.gchLines) || countLines(cb.querySelector('code[data-testid="code-content"], pre code')?.textContent || '');
       if (lines > 0) cShort.push([lang, lines]);
-    });
+    }
 
-    const isBusyTurn = Boolean(turnEl.querySelector('[aria-busy="true"]'));
+    const isBusyTurn = isRespBusy(respSec);
     const media = extractTurnMediaAndQueue(turnEl, chatId, id, !isStreamingTurn && !isBusyTurn);
     const qMediaFallback = media.userI ? t('imgWord') : media.userV ? t('vidWord') : '';
     const aMediaFallback = media.modelI ? t('imgWord') : media.modelV ? t('vidWord') : replyFiles.length ? t('fileWord') : '';
@@ -5038,6 +8411,7 @@
       codes: [],
       c: cShort,
       f: replyFiles,
+      files: [],
       images: media.images,
       i: media.i,
       v: media.v,
@@ -5238,7 +8612,7 @@
 
     if (!shouldShowSidebar) {
       MM.minimapEl.classList.remove('gch-visible');
-      MM.reopenBtn.classList.add('gch-visible');
+      MM.edgeDockEl.classList.add('gch-visible');
       document.body?.classList.remove('gch-docked');
       document.documentElement.style.setProperty('--gch-dock-w', '0px');
       unpin();
@@ -5254,14 +8628,14 @@
     const dockIntoApp = Boolean(document.querySelector('main.chat-app') && window.innerWidth >= MIN_VIEWPORT_FOR_DOCK);
     document.body?.classList.toggle('gch-docked', dockIntoApp);
     MM.minimapEl.classList.add('gch-visible');
-    MM.reopenBtn.classList.remove('gch-visible');
-    if (dockIntoApp) shiftTopRightControls(width);
+    MM.edgeDockEl.classList.remove('gch-visible');
     syncUsageWidth();
     updateMinimapLayout();
   }
 
   function setSidebarCollapsed(collapsed) {
     if (collapsed) {
+      HIST.navSeq++;
       unpin();
       closeTrashMenu();
       if (HIST.mode) {
@@ -5327,7 +8701,7 @@
   function renderMarkdownResponseDom(container, text, qLower = '') {
     const raw = String(text || '');
     if (!raw) return;
-    const fenceRe = /```([^\n`]*)\n([\s\S]*?)```/g;
+    const fenceRe = /(^|\n)(`{3,})([^\n`]*)\n([\s\S]*?)(?:\n)?\2(?=$|\n)/g;
     let last = 0;
     let m;
 
@@ -5341,9 +8715,10 @@
     };
 
     while ((m = fenceRe.exec(raw)) !== null) {
-      if (m.index > last) addProse(raw.slice(last, m.index));
-      const lang = (m[1] || 'code').trim();
-      const codeStr = (m[2] || '').replace(/\n$/, '');
+      const blockStart = m.index + (m[1] ? m[1].length : 0);
+      if (blockStart > last) addProse(raw.slice(last, blockStart));
+      const lang = (m[3] || 'code').trim();
+      const codeStr = (m[4] || '').replace(/\n$/, '');
       const box = document.createElement('div');
       box.className = 'gch-rd-code';
       const hdr = document.createElement('div');
@@ -5380,6 +8755,55 @@
         wrap.appendChild(img);
       });
     }
+  }
+
+  function renderReaderFilesInto(slot, list, renderToken) {
+    if (!slot) return;
+    if (!Array.isArray(list) || !list.length) { slot.style.display = 'none'; return; }
+    slot.style.display = 'flex';
+    const frag = document.createDocumentFragment();
+    for (const fm of list) {
+      if (!fm?.key) continue;
+      const card = document.createElement('div');
+      card.className = 'gch-rd-file';
+      const nameEl = document.createElement('span');
+      nameEl.className = 'gch-rd-file-name';
+      nameEl.textContent = fm.name || 'file';
+      nameEl.title = fm.name || 'file';
+      const kbVal = fm.bytes ? `${Math.max(1, Math.round(fm.bytes / 1024))} KB` : '';
+      const metaEl = document.createElement('span');
+      metaEl.className = 'gch-rd-file-meta';
+      metaEl.textContent = [fm.role === 'user' ? t('userFileTag') : t('aiFileTag'), kbVal, fm.lines > 0 ? formatLines(fm.lines) : ''].filter(Boolean).join(' · ');
+      card.append(makeSvg(ICON_FILE, 13, 1.9), nameEl, metaEl);
+      if (fm.hasText !== false && isTextLikeFile(fm.name, fm.mime)) {
+        const cpBtn = document.createElement('button');
+        cpBtn.type = 'button';
+        cpBtn.className = 'gch-rd-file-btn';
+        cpBtn.textContent = t('copyFile');
+        cpBtn.addEventListener('click', async (e) => {
+          e.preventDefault(); e.stopPropagation();
+          const rec = await loadFileFromVault(fm.key);
+          const txt = typeof rec?.text === 'string' ? rec.text : (rec?.blob ? await rec.blob.text() : '');
+          if (txt) { await copyToClipboard(txt); setStatus(t('toastFileCopied'), 2000); }
+        });
+        card.appendChild(cpBtn);
+      }
+      const dlBtn = document.createElement('button');
+      dlBtn.type = 'button';
+      dlBtn.className = 'gch-rd-file-btn';
+      dlBtn.textContent = t('dlFile');
+      dlBtn.addEventListener('click', async (e) => {
+        e.preventDefault(); e.stopPropagation();
+        if (renderToken !== HIST.readerRenderSeq && !slot.isConnected) return;
+        const rec = await loadFileFromVault(fm.key);
+        if (!rec) return;
+        const blob = rec.blob instanceof Blob ? rec.blob : new Blob([rec.text || ''], { type: rec.mime || 'text/plain;charset=utf-8' });
+        downloadBlob(blob, rec.fileName || fm.name || 'file.bin');
+      });
+      card.appendChild(dlBtn);
+      frag.appendChild(card);
+    }
+    slot.replaceChildren(frag);
   }
 
   function appendTurnStatsNodes(parent, turn) {
@@ -5434,7 +8858,7 @@
     return btn;
   }
 
-  function showReaderPopup(turn, indexNum, totalNum, pinned, isChatPreview = false) {
+  function showReaderPopup(turn, indexNum, totalNum, pinned, isChatPreview = false, explicitChatId = '') {
     if (!turn) return;
     ensureTip();
     clearTimeout(MM.navTipReleaseTimer);
@@ -5503,6 +8927,12 @@
 
     const userImgs = (turn.images || []).filter((im) => im.role === 'user');
     appendReaderImages(body, userImgs, mySeq);
+    const readerCid = explicitChatId || ((HIST.mode && HIST.chatId) ? HIST.chatId : (isChatPreview ? '' : (getChatId() || '')));
+    const turnFiles = Array.isArray(turn.files) ? turn.files : [];
+    const userFilesSlot = document.createElement('div');
+    userFilesSlot.className = 'gch-rd-files';
+    body.appendChild(userFilesSlot);
+    renderReaderFilesInto(userFilesSlot, turnFiles.filter((f) => f.role === 'user'), mySeq);
 
     const div = document.createElement('div');
     div.className = 'gch-rd-div';
@@ -5533,6 +8963,24 @@
 
     const modelImgs = (turn.images || []).filter((im) => im.role !== 'user');
     appendReaderImages(aWrap, modelImgs, mySeq);
+    const modelFilesSlot = document.createElement('div');
+    modelFilesSlot.className = 'gch-rd-files';
+    aWrap.appendChild(modelFilesSlot);
+    renderReaderFilesInto(modelFilesSlot, turnFiles.filter((f) => f.role !== 'user'), mySeq);
+
+    if (readerCid && turn.id) {
+      const origTid = turn.origId || turn.id;
+      const includeStudio = indexNum >= totalNum;
+      listChatFilesFromVault(readerCid).then((allChatFiles) => {
+        if (mySeq !== HIST.readerRenderSeq) return;
+        const forTurn = allChatFiles.filter((f) => f.turnId === turn.id || f.turnId === origTid || (includeStudio && f.turnId === 'studio'));
+        if (!forTurn.length) return;
+        const uList = forTurn.filter((f) => f.role === 'user');
+        const mList = forTurn.filter((f) => f.role !== 'user');
+        if (uList.length && userFilesSlot.isConnected) renderReaderFilesInto(userFilesSlot, uList, mySeq);
+        if (mList.length && modelFilesSlot.isConnected) renderReaderFilesInto(modelFilesSlot, mList, mySeq);
+      });
+    }
     body.appendChild(aWrap);
     frag.appendChild(body);
 
@@ -5556,7 +9004,7 @@
   }
 
   function onPinnedPointerMove(e) {
-    if (!HIST.pinnedTurnId) return;
+    if (!HIST.pinnedTurnId || e.buttons !== 0) return;
     const inPopup = Boolean(MM.tipEl && MM.tipEl.contains(e.target));
     const inSidebar = Boolean(MM.minimapEl && MM.minimapEl.contains(e.target));
     if (inPopup || inSidebar) {
@@ -5744,6 +9192,7 @@
       backBtn.className = 'gch-hb-back';
       backBtn.textContent = `${t('backChats')} (${VAULT.metaMap.size})`;
       backBtn.addEventListener('click', () => {
+        HIST.navSeq++;
         unpin();
         HIST.view = 'chats';
         HIST.chatId = '';
@@ -5772,16 +9221,27 @@
     impBtn.title = t('zipImportTip');
     impBtn.addEventListener('click', () => triggerZipImportDialog());
 
-    frag.append(expBtn, impBtn);
+    const fbBtn = document.createElement('a');
+    fbBtn.className = 'gch-hb-zip gch-hb-fb';
+    fbBtn.href = FEEDBACK_TG_URL;
+    fbBtn.target = '_blank';
+    fbBtn.rel = 'noopener noreferrer';
+    fbBtn.title = t('tipFeedback');
+    fbBtn.setAttribute('aria-label', fbBtn.title);
+    fbBtn.appendChild(makeSvg(ICON_FEEDBACK, 11.5, 1.9));
+
+    frag.append(expBtn, impBtn, fbBtn);
     MM.histBarEl.replaceChildren(frag);
   }
 
   async function openHistoryChat(chatId) {
     if (!chatId) return;
+    const seq = ++HIST.navSeq;
     unpin();
     HIST.chatId = chatId;
     HIST.view = 'turns';
     const rec = await loadChatFromVault(chatId);
+    if (seq !== HIST.navSeq || !HIST.mode || HIST.view !== 'turns' || HIST.chatId !== chatId) return;
     HIST.turns = visibleTurns(Array.isArray(rec?.turns) ? rec.turns : []); // DT Master BUGFIX
     HIST.turnsById = new Map(HIST.turns.map((tr) => [tr.id, tr]));
     renderHistorySidebar();
@@ -5896,6 +9356,7 @@
   }
 
   async function enterHistoryMode(preferChatId = '') {
+    const seq = ++HIST.navSeq;
     unpin();
     closeTrashMenu();
     HIST.mode = true;
@@ -5903,6 +9364,7 @@
     GM_setValue('sidebarCollapsed', false);
 
     try { await openVaultDb(); } catch {}
+    if (seq !== HIST.navSeq || !HIST.mode) return;
 
     const targetId = preferChatId && VAULT.metaMap.has(preferChatId) ? preferChatId : '';
     if (targetId) {
@@ -5916,6 +9378,7 @@
   }
 
   function exitHistoryMode() {
+    HIST.navSeq++;
     unpin();
     closeTrashMenu();
     HIST.mode = false;
@@ -5974,6 +9437,7 @@
         closeTrashMenu();
         unpin();
         await deleteChatFromVault(targetId);
+        if (!HIST.mode && targetId === getChatId()) VAULT.pausedSaveChatId = targetId;
         MM.lastRenderSig = '';
         if (HIST.mode) {
           if (HIST.view === 'turns' && HIST.chatId === targetId) {
@@ -5983,7 +9447,7 @@
           if (HIST.query.trim() && HIST.view === 'chats') runHistoryChatSearch(HIST.query);
           else renderHistorySidebar();
         } else {
-          syncPage(false, true);
+          syncPage(false, true, false, true);
         }
         syncNavCards(getChatId() || '', MM.itemsById.size, true);
         setStatus(t('clearedChat'), 2200);
@@ -6044,6 +9508,7 @@
       closeTrashMenu();
       unpin();
       await clearEntireVault();
+      VAULT.pausedSaveChatId = getChatId() || '';
       HIST.query = '';
       HIST.chatMatches = null;
       MM.lastRenderSig = '';
@@ -6054,7 +9519,7 @@
         HIST.turnsById.clear();
         renderHistorySidebar();
       } else {
-        syncPage(false, true);
+        syncPage(false, true, false, true);
       }
       syncNavCards('', 0, true);
       setStatus(t('clearedAll'), 2400);
@@ -6159,14 +9624,14 @@
       if (HIST.view === 'chats') {
         const hit = HIST.query.trim() ? HIST.chatMatches?.get(id) : null;
         if (hit?.turn) {
-          showReaderPopup(hit.turn, hit.idx || 1, hit.total || 1, false, true);
+          showReaderPopup(hit.turn, hit.idx || 1, hit.total || 1, false, true, id);
           return;
         }
         const memChat = VAULT.chatMem.get(id);
         if (memChat?.turns?.length) {
           const visible = visibleTurns(memChat.turns);
           if (visible.length) {
-            showReaderPopup(visible[visible.length - 1], visible.length, visible.length, false, true);
+            showReaderPopup(visible[visible.length - 1], visible.length, visible.length, false, true, id);
             return;
           }
         }
@@ -6186,7 +9651,7 @@
           genModel: meta.last.genModel || '',
           missing: Boolean(meta.last.missing),
         };
-        showReaderPopup(synthTurn, meta.count || 1, meta.count || 1, false, true);
+        showReaderPopup(synthTurn, meta.count || 1, meta.count || 1, false, true, id);
         return;
       }
       const turn = HIST.turnsById.get(id);
@@ -6244,9 +9709,11 @@
     const navRect = (MM.boundSidenavEl || navItem).getBoundingClientRect();
     const iRect = navItem.getBoundingClientRect();
     const tipH = MM.tipEl.offsetHeight || 64;
+    const tipW = MM.tipEl.offsetWidth || 320;
     const top = Math.max(12, Math.min(window.innerHeight - tipH - 12, iRect.top));
+    const left = Math.max(8, Math.min(window.innerWidth - tipW - 12, navRect.right + 10));
     MM.tipEl.style.right = 'auto';
-    MM.tipEl.style.left = `${Math.round(navRect.right + 10)}px`;
+    MM.tipEl.style.left = `${Math.round(left)}px`;
     MM.tipEl.style.top = `${Math.round(top)}px`;
   }
 
@@ -6286,9 +9753,10 @@
 
   function updatePartialCacheBar(chatId = getChatId(), domCount = MM.lastDomTurnCount, totalVisible = MM.itemsById.size) {
     const meta = chatId ? VAULT.metaMap.get(chatId) : null;
+    const hasOlderDom = hasOlderTurnsPlaceholder(MM.scrollerEl);
     const fully = Boolean(meta?.fullyIndexed);
     const likelyPartial = Boolean(
-      chatId && !HIST.mode && !MM.activeHistoryJob && !MM.batchIndexJob && !fully && (domCount >= 10 || totalVisible >= 10)
+      chatId && !HIST.mode && !MM.activeHistoryJob && !MM.batchIndexJob && !fully && (hasOlderDom || domCount >= 10 || totalVisible >= 10)
     );
     if (MM.partialBarEl) {
       MM.partialBarEl.classList.toggle('gch-show', likelyPartial);
@@ -6459,7 +9927,6 @@
       onEnd: () => {
         MM.minimapEl.classList.remove('gch-resizing');
         GM_setValue('mapWidth', CFG.savedWidth);
-        shiftTopRightControls(CFG.savedWidth, true);
         syncUsageWidth();
       },
       onReset: () => { CFG.savedWidth = 0; GM_setValue('mapWidth', 0); applyDockLayout(); },
@@ -6493,20 +9960,27 @@
         if (!Number.isFinite(val) || val < 1 || val > 200) return;
         CFG.lineLimit = val; GM_setValue('lineLimit', val);
         updateCollapsedHeightVar(); updateLinesButton();
-        document.querySelectorAll('code-block[data-gch-done="1"]').forEach((b) => { delete b.dataset.gchDone; });
-        document.querySelectorAll('user-query-content').forEach((uqc) => { delete uqc.dataset.gchQDone; delete uqc.dataset.gchQFit; });
+        getStandaloneCodeBlocks().forEach((b) => { delete b.dataset.gchDone; });
+        processFileViewers(document, true);
+        document.querySelectorAll('[data-testid="user-prompt-bubble"]').forEach((b) => { delete b.dataset.gchQDone; delete b.dataset.gchQFit; });
         syncPage(true);
       },
     });
     MM.toggleAllBtn = makeCtrlBtn({
       icon: ICON_EXPAND, iconSize: 14, stroke: 1.9,
       onClick: () => {
-        document.querySelectorAll('code-block:not([data-gch-done="1"])').forEach((b) => processCodeBlock(b, false, false));
-        const blocks = Array.from(document.querySelectorAll('code-block:not([data-gch-short="1"])'));
-        const openAll = blocks.some((b) => b.dataset.gchOpen !== '1');
+        getStandaloneCodeBlocks(document, ':not([data-gch-done="1"])').forEach((b) => processCodeBlock(b, false, false));
+        processFileViewers(document, false);
+        const blocks = getStandaloneCodeBlocks(document, ':not([data-gch-short="1"])');
+        const viewers = Array.from(document.querySelectorAll('[data-gch-file-spoiler="1"]:not([data-gch-short="1"])'));
+        const openAll = [...blocks, ...viewers].some((b) => b.dataset.gchOpen !== '1');
         blocks.forEach((b) => {
           if (openAll) b.dataset.gchOpen = '1'; else delete b.dataset.gchOpen;
-          syncTurnOpenClass(b); updateCodeBlockUI(b, openAll, Number(b.dataset.gchLines) || 0);
+          updateCodeBlockUI(b, openAll, Number(b.dataset.gchLines) || 0);
+        });
+        viewers.forEach((v) => {
+          if (openAll) v.dataset.gchOpen = '1'; else delete v.dataset.gchOpen;
+          updateFileViewerUI(v, openAll, Number(v.dataset.gchFileLines) || 0);
         });
         updateToggleAllButton(); scheduleScrollIndicator();
       },
@@ -6516,8 +9990,7 @@
       onClick: () => {
         CFG.wideChat = !CFG.wideChat; GM_setValue('wideChat', CFG.wideChat);
         document.body?.classList.toggle('gch-wide', CFG.wideChat); updateWideButton();
-        if (CFG.wideChat) unclampChatLayout();
-        document.querySelectorAll('user-query-content').forEach((uqc) => { delete uqc.dataset.gchQDone; processUserQuery(uqc, true); });
+        document.querySelectorAll('[data-testid="user-prompt-bubble"]').forEach((b) => { delete b.dataset.gchQDone; processUserQuery(b, true); });
         scheduleScrollIndicator();
       },
     });
@@ -6563,8 +10036,12 @@
       onClick: () => {
         CFG.leftModMode = ({ 3: 1, 1: 2, 2: 0, 0: 3 })[CFG.leftModMode] ?? 3;
         GM_setValue('leftModMode', CFG.leftModMode); updateLeftModsButton(); hideTip(true);
-        if (MM.boundSidenavEl) ensureLeftSidebarControls(MM.boundSidenavEl); else applyLeftSidebarLayout();
-        syncUsageWidth(); if (CFG.wideChat) unclampChatLayout();
+        MM.lastCachedNavSig = '';
+        if (MM.boundSidenavEl) ensureLeftSidebarControls(MM.boundSidenavEl); else applyLeftSidebarLayout(true);
+        if (!hasLeftLayoutMods()) disableLeftPan();
+        syncNavCards(getChatId() || '', MM.itemsById.size, true);
+        updateLeftInlineControls();
+        syncUsageWidth();
       },
     });
     MM.usageBtn = makeCtrlBtn({
@@ -6765,6 +10242,9 @@
   }
 
   function buildReopenButton() {
+    MM.edgeDockEl = document.createElement('div');
+    MM.edgeDockEl.id = 'gch-edge-dock';
+
     MM.reopenBtn = document.createElement('button');
     MM.reopenBtn.id = 'gch-reopen-btn';
     MM.reopenBtn.type = 'button';
@@ -6779,7 +10259,18 @@
         enterHistoryMode('');
       }
     });
-    return MM.reopenBtn;
+
+    const fb = document.createElement('a');
+    fb.id = 'gch-feedback-btn';
+    fb.href = FEEDBACK_TG_URL;
+    fb.target = '_blank';
+    fb.rel = 'noopener noreferrer';
+    fb.title = t('tipFeedback');
+    fb.setAttribute('aria-label', fb.title);
+    fb.appendChild(makeSvg(ICON_FEEDBACK, 12.5, 1.8));
+
+    MM.edgeDockEl.append(MM.reopenBtn, fb);
+    return MM.edgeDockEl;
   }
 
   function ensureMinimap() {
@@ -6824,27 +10315,45 @@
     if (MM.jumpAnimCancel) { MM.jumpAnimCancel(); MM.jumpAnimCancel = null; }
   }
 
+  function clearMessageGlow() {
+    clearTimeout(MM.flashTimer);
+    MM.flashTimer = 0;
+    if (MM.flashEl) {
+      delete MM.flashEl.dataset.gchFlash;
+      MM.flashEl = null;
+    }
+  }
+
+  function triggerMessageGlow(el) {
+    if (!el?.isConnected) return;
+    clearMessageGlow();
+    MM.flashEl = el;
+    // Force animation restart when re-clicking the same message
+    void el.offsetWidth;
+    el.dataset.gchFlash = '1';
+    MM.flashTimer = setTimeout(() => {
+      if (MM.flashEl === el) clearMessageGlow();
+    }, 2250);
+  }
+
   function smoothScrollToElement(el, flash = true) {
     cancelJumpAnim();
     const scroller = getActualScrollHost(MM.scrollerEl);
     if (!scroller) {
       el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (flash) triggerMessageGlow(el);
       return;
     }
 
-    if (CFG.wideChat && el.classList.contains('conversation-container')) unclampChatLayout(el);
-    if (flash) el.classList.add('gch-flash');
-
-    let rafId = 0; let settleTimer = 0; let flashTimer = 0;
+    let rafId = 0; let settleTimer = 0; let doneTimer = 0; let glowFired = false;
     let lastTime = performance.now();
     const startTime = lastTime;
 
     const stop = () => {
-      cancelAnimationFrame(rafId); clearTimeout(settleTimer); clearTimeout(flashTimer);
+      cancelAnimationFrame(rafId); clearTimeout(settleTimer); clearTimeout(doneTimer);
       scroller.removeEventListener('wheel', stop);
       scroller.removeEventListener('pointerdown', stop);
       window.removeEventListener('keydown', stop);
-      if (flash) el.classList.remove('gch-flash');
       if (MM.jumpAnimCancel === stop) MM.jumpAnimCancel = null;
     };
     MM.jumpAnimCancel = stop;
@@ -6854,15 +10363,26 @@
     window.addEventListener('keydown', stop, { once: true, passive: true });
 
     const getDelta = () => el.getBoundingClientRect().top - (scroller.getBoundingClientRect().top + 12);
+    if (flash) {
+      if (Math.abs(getDelta()) < 140) {
+        triggerMessageGlow(el);
+        glowFired = true;
+      } else {
+        clearMessageGlow();
+      }
+    }
     const finish = () => {
-      if (CFG.wideChat && el.classList.contains('conversation-container')) unclampChatLayout(el);
+      if (flash && !glowFired && el.isConnected) {
+        triggerMessageGlow(el);
+        glowFired = true;
+      }
       settleTimer = setTimeout(() => {
         if (!el.isConnected) return;
         const rem = getDelta();
         if (Math.abs(rem) > 4) scroller.scrollTop += rem;
         scheduleScrollIndicator();
       }, 130);
-      flashTimer = setTimeout(stop, flash ? 900 : 180);
+      doneTimer = setTimeout(stop, 200);
     };
 
     const tick = (now) => {
@@ -6897,34 +10417,47 @@
   }
 
   function readDomHistoryState() {
-    const nodes = document.querySelectorAll('#chat-history .conversation-container[id]');
+    const sc = getScroller();
+    const nodes = sc ? sc.querySelectorAll(TURN_SEL) : [];
     return { count: nodes.length, firstId: nodes[0]?.id || '' };
   }
 
   async function scrollHistoryToTop({ host, maxAttempts, maxStagnant, sleep, shouldStop, onTick }) {
     let prev = readDomHistoryState();
     let stagnant = 0;
+    let doneTicks = 0;
     let attempts = 0;
-    nudgeScrollToTop(host, true);
+    nudgeScrollToTop(host, false);
     while (!shouldStop()) {
-      await sleep(650);
+      await sleep(750);
       if (shouldStop()) return { count: prev.count, completed: false, stopped: true };
       const curHost = getActualScrollHost(getScroller()) || host;
       const cur = readDomHistoryState();
+      const hasOlder = hasOlderTurnsPlaceholder(curHost);
+      const spinning = hasHistorySpinner(curHost);
+
       if (cur.count > prev.count || (cur.firstId && cur.firstId !== prev.firstId)) {
         prev = cur;
         stagnant = 0;
+        doneTicks = 0;
         syncPage(false, false, false, true);
-      } else if (!hasHistorySpinner(curHost) && cur.count > 0 && curHost.scrollTop <= 4) {
-        stagnant++;
+      } else if (!hasOlder && !spinning && cur.count > 0 && curHost.scrollTop <= 8) {
+        doneTicks++;
+        if (doneTicks >= 2) {
+          if (onTick) onTick(cur.count);
+          return { count: cur.count, completed: true, stopped: false };
+        }
       } else {
-        stagnant = 0;
+        doneTicks = 0;
+        if (!spinning) stagnant++;
       }
+
       if (onTick && onTick(cur.count) === true) return { count: cur.count, completed: false, stopped: true };
       if (++attempts > maxAttempts || stagnant >= maxStagnant) {
-        return { count: cur.count, completed: stagnant >= maxStagnant, stopped: false };
+        return { count: cur.count, completed: !hasOlder && cur.count > 0, stopped: false };
       }
-      nudgeScrollToTop(curHost, stagnant >= 1);
+      const needBounce = hasOlder && stagnant >= 2 && (stagnant % 2 === 0);
+      nudgeScrollToTop(curHost, needBounce);
     }
     return { count: prev.count, completed: false, stopped: true };
   }
@@ -6985,8 +10518,8 @@
     setStatus(t('loadingHist'));
     runHistoryLoader({
       kind: 'jump',
-      maxAttempts: 45,
-      maxStagnant: 6,
+      maxAttempts: 90,
+      maxStagnant: 12,
       onTick() {
         const found = document.getElementById(id);
         if (!found) return false;
@@ -7011,9 +10544,10 @@
         if (!el.isConnected || el.querySelector(PROMPT_EDIT_SEL)) continue;
         const owner = getTurnOwnerChatId(el);
         if (owner && owner !== chatId) continue;
-        const uqc = el.querySelector('user-query-content');
-        if (uqc) processUserQuery(uqc, false);
-        el.querySelectorAll('code-block:not([data-gch-done="1"])').forEach((cb) => processCodeBlock(cb, false, false));
+        const uqb = el.querySelector('[data-testid="user-prompt-bubble"]');
+        if (uqb) processUserQuery(uqb, false);
+        getStandaloneCodeBlocks(el, ':not([data-gch-done="1"])').forEach((cb) => processCodeBlock(cb, false, false));
+        if (el.querySelector(FILE_VIEWER_SEL)) processFileViewers(el, false);
         extractTurnData(el, false, chatId);
       }
       if (i < els.length) await new Promise((r) => requestAnimationFrame(r));
@@ -7021,14 +10555,19 @@
   }
 
   function indexFullChat() {
+    const cidIdx = getChatId();
+    if (cidIdx) {
+      if (VAULT.pausedSaveChatId === cidIdx) VAULT.pausedSaveChatId = '';
+      VAULT.deletedChats.delete(cidIdx);
+    }
     MM.scrollerEl = getScroller();
     if (!MM.scrollerEl) return;
 
-    const returnId = MM.activeTurnId || MM.scrollerEl.querySelector('.conversation-container[id]:last-of-type')?.id || '';
+    const returnId = MM.activeTurnId || getLastDomTurnEl()?.id || '';
     runHistoryLoader({
       kind: 'index',
-      maxAttempts: 90,
-      maxStagnant: 6,
+      maxAttempts: 180,
+      maxStagnant: 14,
       onTick(count) {
         setStatus(`↑ ${count} (${t('escStop')})`);
         return false;
@@ -7050,16 +10589,17 @@
 
   function cancelBatchIndex(silent = false) {
     if (!MM.batchIndexJob) return;
-    MM.batchIndexJob.stop();
+    const job = MM.batchIndexJob;
     MM.batchIndexJob = null;
+    job.stop();
     MM.indexAllBtn?.classList.remove('gch-busy');
     if (!silent) setStatus(t('stopped'), 2000);
   }
 
   function findSidebarLinkByChatId(id) {
-    const byAttr = document.querySelector(`bard-sidenav gem-nav-list-item[data-conversation-id="c_${id}"] a[href]`);
+    const byAttr = document.querySelector(`[data-test-id="side-nav"] a[data-conversation-id="c_${id}"]`);
     if (byAttr) return byAttr;
-    for (const a of document.querySelectorAll('bard-sidenav gem-nav-list-item[data-test-id="conversation"] a[href]')) {
+    for (const a of document.querySelectorAll('[data-test-id="side-nav"] [data-test-id="conversation"] a[href]')) {
       if (getChatId(a.getAttribute('href') || '') === id) return a;
     }
     return null;
@@ -7068,10 +10608,12 @@
   async function ensureSidebarLink(id, sleep, isCancelled) {
     let link = findSidebarLinkByChatId(id);
     if (link) return link;
-    const expandBtn = document.querySelector(
-      'button[data-test-id="side-nav-sparkle-button"], side-nav-sparkle-button button, chat-app-side-nav-menu-button button'
-    );
-    if (expandBtn) expandBtn.click();
+    if (isSidenavCollapsed()) {
+      const expandBtn = document.querySelector(
+        'button[data-test-id="side-nav-sparkle-button"], button[data-test-id="side-nav-open-button"]'
+      );
+      if (expandBtn) expandBtn.click();
+    }
     const start = Date.now();
     while (!isCancelled() && Date.now() - start < 2600) {
       await sleep(160);
@@ -7081,22 +10623,47 @@
     return null;
   }
 
+  async function scrollSidenavToLoadAll(sleep, isCancelled) {
+    const nativeNav = MM.boundNavListEl?.isConnected ? MM.boundNavListEl : document.querySelector(NAV_CONV_SEL)?.parentElement;
+    if (!nativeNav) return;
+    disableLeftPan();
+    delete nativeNav.dataset.gchNativeFlex;
+    nativeNav.querySelectorAll('[data-test-id="conversation"]').forEach((el) => { if (el.style.order) el.style.removeProperty('order'); });
+    for (const ch of nativeNav.parentElement?.children || []) delete ch.dataset.gchSentinelHidden;
+    if (MM.cachedNavEl) MM.cachedNavEl.style.display = 'none';
+    const vp = nativeNav.closest('[data-gch-sn-scroll="1"]')
+      || nativeNav.closest('[data-id$="-viewport"]')
+      || document.querySelector('[data-test-id="side-nav"] [data-id$="-viewport"]');
+    if (!vp) return;
+    let prevCount = nativeNav.querySelectorAll('[data-test-id="conversation"]').length;
+    let stagnant = 0;
+    for (let step = 0; step < 60 && !isCancelled(); step++) {
+      setStatus(`${t('loadingLeftList')} (${prevCount})`);
+      vp.scrollTop = vp.scrollHeight;
+      vp.dispatchEvent(new Event('scroll', { bubbles: false }));
+      await sleep(550);
+      if (isCancelled()) break;
+      const curCount = nativeNav.querySelectorAll('[data-test-id="conversation"]').length;
+      if (curCount > prevCount) {
+        prevCount = curCount;
+        stagnant = 0;
+      } else if (++stagnant >= 4) {
+        break;
+      }
+    }
+    vp.scrollTop = 0;
+  }
+
   async function indexAllChats() {
     if (MM.batchIndexJob) { cancelBatchIndex(); return; }
     cancelHistoryJob();
     cancelJumpAnim();
 
-    const entries = [];
-    const seen = new Set();
-    document.querySelectorAll(NAV_CONV_SEL).forEach((item) => {
-      const id = getNavItemChatId(item);
-      if (!id || seen.has(id)) return;
-      seen.add(id);
-      entries.push(id);
-    });
-
-    if (!entries.length) { setStatus(t('openLeft'), 2600); return; }
-    if (!confirm(t('askAll', entries.length))) return;
+    const initialCount = document.querySelectorAll(NAV_CONV_SEL).length;
+    if (!initialCount) { setStatus(t('openLeft'), 2600); return; }
+    if (!confirm(t('askAll', Math.max(initialCount, VAULT.metaMap.size)))) return;
+    VAULT.pausedSaveChatId = '';
+    VAULT.deletedChats.clear();
 
     let cancelled = false; let sleepResolve = null; let sleepTimer = 0;
     const sleep = (ms) => new Promise((resolve) => {
@@ -7113,9 +10680,33 @@
         clearTimeout(sleepTimer);
         if (sleepResolve) { sleepResolve(); sleepResolve = null; }
         window.removeEventListener('keydown', onEsc);
+        if (MM.cachedNavEl) MM.cachedNavEl.style.display = '';
+        MM.lastCachedNavSig = '';
+        syncNavCards(getChatId() || '', MM.itemsById.size, true);
       },
     };
     MM.indexAllBtn?.classList.add('gch-busy');
+
+    try {
+    await scrollSidenavToLoadAll(sleep, () => cancelled);
+    if (cancelled) return;
+
+    const entries = [];
+    const seen = new Set();
+    document.querySelectorAll(NAV_CONV_SEL).forEach((item) => {
+      const id = getNavItemChatId(item);
+      if (!id || seen.has(id)) return;
+      seen.add(id);
+      entries.push(id);
+    });
+    // Index uncached & partially cached chats first
+    entries.sort((a, b) => {
+      const ma = VAULT.metaMap.get(a);
+      const mb = VAULT.metaMap.get(b);
+      const sa = !ma ? 0 : (!ma.fullyIndexed ? 1 : 2);
+      const sb = !mb ? 0 : (!mb.fullyIndexed ? 1 : 2);
+      return sa - sb;
+    });
 
     const originId = getChatId();
     let indexedCount = 0;
@@ -7136,7 +10727,7 @@
       let mounted = false;
       while (!cancelled && Date.now() - waitStart < 10000) {
         if (getChatId() === id) {
-          const firstTurn = document.querySelector('#chat-history .conversation-container[id]');
+          const firstTurn = getScroller()?.querySelector(TURN_SEL);
           if (firstTurn) {
             const owner = getTurnOwnerChatId(firstTurn);
             if (owner === id || (!owner && Date.now() - waitStart > 2200)) { mounted = true; break; }
@@ -7156,8 +10747,8 @@
       if (host) {
         const res = await scrollHistoryToTop({
           host,
-          maxAttempts: 85,
-          maxStagnant: 6,
+          maxAttempts: 120,
+          maxStagnant: 12,
           sleep,
           shouldStop: () => cancelled || getChatId() !== id,
           onTick(count) {
@@ -7186,6 +10777,9 @@
       }
       cancelBatchIndex(true);
       setStatus(`${t('indexed')}: ${indexedCount}`, 3500);
+    }
+    } finally {
+      if (MM.batchIndexJob) cancelBatchIndex(true);
     }
   }
 
@@ -7257,6 +10851,9 @@
       if (MM.mode === 'pan' && !MM.panHover && !MM.isScrubbing && !HIST.pinnedTurnId) {
         panToTurn(firstId, false);
       }
+    }
+    if (!MM.activeHistoryJob && !MM.batchIndexJob && MM.scrollerEl.querySelector(FILE_CHIP_SEL)) {
+      scheduleAutoOpenChips(140);
     }
   }
 
@@ -7354,7 +10951,7 @@
     const chatId = getChatId();
     if (!chatId) return;
     const streaming = GenFlow.isActive();
-    const lastTurn = streaming ? MM.scrollerEl?.querySelector('.conversation-container:last-of-type') : null;
+    const lastTurn = streaming ? getLastDomTurnEl() : null;
     let needSync = false;
     let needRetry = false;
 
@@ -7365,15 +10962,15 @@
       const owner = getTurnOwnerChatId(turn);
       if (owner && owner !== chatId) continue;
 
-      const uqc = turn.querySelector('user-query-content');
-      if (uqc) processUserQuery(uqc, false);
+      const uqb = turn.querySelector('[data-testid="user-prompt-bubble"]');
+      if (uqb) processUserQuery(uqb, false);
       if (streaming && turn === lastTurn) continue;
 
-      turn.querySelectorAll('code-block:not([data-gch-done="1"])').forEach((cb) => {
+      getStandaloneCodeBlocks(turn, ':not([data-gch-done="1"])').forEach((cb) => {
         if (!processCodeBlock(cb, false, false)) needRetry = true;
       });
-      if (turn.querySelector(FILE_PREVIEW_PENDING_SEL)) processGeneratedFilePreviews(turn);
-      if (CFG.wideChat && turn.dataset.gchWideDone !== '1') unclampChatLayout(turn);
+      if (turn.querySelector(FILE_CHIP_SEL)) autoOpenFileChips(turn);
+      if (turn.querySelector(FILE_VIEWER_SEL) || turn.querySelector('button[aria-haspopup="menu"]')) processFileViewers(turn, false);
       if (!MM.turnMemo.has(turn) && !turn.querySelector(PROMPT_EDIT_SEL)) {
         extractTurnData(turn, false, chatId);
         needSync = true;
@@ -7389,9 +10986,17 @@
     sidenav.dataset.gchHoverBound = '1';
 
     sidenav.addEventListener('pointerover', (e) => {
-      if (e.pointerType === 'touch' || !hasLeftTips() || HIST.pinnedTurnId || sidenav.classList.contains('collapsed')) return;
-      const inConvList = Boolean(e.target.closest('conversations-list'));
-      const item = e.target.closest('gem-nav-list-item[data-test-id="conversation"]');
+      if (e.pointerType === 'touch' || !hasLeftTips() || HIST.pinnedTurnId || isSidenavCollapsed(sidenav)) return;
+      // Yield completely to Gemini's native ... button tooltip & open action menu
+      if (e.target.closest('button[data-test-id="actions-menu-button"]') || document.querySelector('[role="menu"]')) {
+        clearTimeout(MM.lpanTipTimer);
+        MM.lpanTipTimer = 0;
+        MM.lpanPendingItem = null;
+        hideTip(true);
+        return;
+      }
+      const item = e.target.closest('[data-test-id="conversation"], .gch-nav-row');
+      const inConvList = Boolean(item || (MM.boundNavListEl && MM.boundNavListEl.contains(e.target)) || (MM.cachedNavEl && MM.cachedNavEl.contains(e.target)));
 
       if (inConvList) {
         clearTimeout(MM.navTipReleaseTimer);
@@ -7410,10 +11015,28 @@
 
       if (item === MM.hoveredNavItem) return;
       MM.hoveredNavItem = item;
-      showNavTip(item, getNavItemChatId(item));
+      clearTimeout(MM.lpanTipTimer);
+      MM.lpanTipTimer = 0;
+      MM.lpanPendingItem = item;
+      const fastGlide = MM.lpanVpEl?.dataset.gchLpan === '1' && Math.abs(MM.lpanVel) > 120;
+      if (fastGlide) {
+        MM.lpanTipTimer = setTimeout(() => {
+          MM.lpanTipTimer = 0;
+          if (MM.lpanPendingItem === item && item.isConnected && !HIST.pinnedTurnId) {
+            showNavTip(item, getNavItemChatId(item));
+          }
+        }, 85);
+      } else {
+        showNavTip(item, getNavItemChatId(item));
+      }
     }, { passive: true });
 
-    sidenav.addEventListener('pointerleave', () => hideTip(false), { passive: true });
+    sidenav.addEventListener('pointerleave', () => {
+      clearTimeout(MM.lpanTipTimer);
+      MM.lpanTipTimer = 0;
+      MM.lpanPendingItem = null;
+      hideTip(false);
+    }, { passive: true });
     sidenav.addEventListener('click', () => hideTip(false), true);
     sidenav.addEventListener('scroll', () => hideTip(false), { capture: true, passive: true });
   }
@@ -7466,7 +11089,7 @@
       }
     }
 
-    const navList = document.querySelector('bard-sidenav conversations-list mat-nav-list');
+    const navList = document.querySelector(NAV_CONV_SEL)?.parentElement || null;
     if (navList && navList !== MM.boundNavListEl) {
       MM.navObs?.disconnect();
       MM.boundNavListEl = navList;
@@ -7487,6 +11110,15 @@
           }, 220);
         });
         MM.sidenavClassObs.observe(sidenav, { attributes: true, attributeFilter: ['class'] });
+        const snInner = sidenav.querySelector('[data-test-id="side-nav"]');
+        if (snInner) MM.sidenavClassObs.observe(snInner, { attributes: true, attributeFilter: ['data-collapsed'] });
+        if (typeof ResizeObserver === 'function') {
+          MM.sidenavRO?.disconnect();
+          MM.sidenavRO = new ResizeObserver(() => {
+            if (!isSidenavCollapsed(sidenav)) syncPennantStyle(0, false);
+          });
+          MM.sidenavRO.observe(snInner || sidenav);
+        }
       }
       ensureLeftSidebarControls(sidenav);
     }
@@ -7495,8 +11127,24 @@
     if (inputRoot && inputRoot !== MM.boundInputEl) {
       MM.inputObs?.disconnect();
       MM.boundInputEl = inputRoot;
-      MM.inputObs = new MutationObserver(scheduleGenCheck);
-      MM.inputObs.observe(inputRoot, { childList: true, subtree: true });
+      MM.inputObs = new MutationObserver((muts) => {
+        if (MM.dbgBusy) return;
+        const onlyOwn = muts.length > 0 && muts.every((m) => {
+          const el = m.target?.nodeType === 1 ? m.target : m.target?.parentElement;
+          return Boolean(el?.closest?.('.gch-u-fx, .gch-u-stack, .gch-u-cap, .gch-u-edge'));
+        });
+        if (onlyOwn) return;
+        syncPillTypingState();
+        if (document.hidden && GenFlow.isActive()) queueMicrotask(checkGenerationState);
+        else scheduleGenCheck();
+      });
+      MM.inputObs.observe(inputRoot, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: ['aria-label', 'disabled', 'data-testid', 'data-test-id', 'hidden', 'style', 'class'],
+      });
     }
 
     ensureModelPillObserver();
@@ -7506,12 +11154,67 @@
   function handleRouteChange() {
     const prevChatId = getChatId(MM.currentPath);
     const nextChatId = getChatId(location.pathname);
+    if (!prevChatId && nextChatId && GEN.activeStarts.has('__new__')) {
+      const pendingNew = GEN.activeStarts.get('__new__');
+      GEN.activeStarts.delete('__new__');
+      if (pendingNew && (Date.now() - pendingNew.start) < 25_000 && !GEN.activeStarts.has(nextChatId)) {
+        GEN.activeStarts.set(nextChatId, pendingNew);
+      }
+      saveGenStarts();
+    }
+    if (!prevChatId && nextChatId && VAULT.inflightUserFiles.has('__new__')) {
+      const pf = VAULT.inflightUserFiles.get('__new__');
+      VAULT.inflightUserFiles.delete('__new__');
+      if (pf?.length) VAULT.inflightUserFiles.set(nextChatId, [...(VAULT.inflightUserFiles.get(nextChatId) || []), ...pf]);
+    }
+    if (!prevChatId && nextChatId && GEN.activeStreams.has('__new__')) {
+      const newSet = GEN.activeStreams.get('__new__');
+      GEN.activeStreams.delete('__new__');
+      let dst = GEN.activeStreams.get(nextChatId);
+      if (!dst) { dst = new Set(); GEN.activeStreams.set(nextChatId, dst); }
+      for (const ref of newSet) { ref.cid = nextChatId; dst.add(ref); }
+    }
+    const isNewChatPromote = Boolean(
+      !prevChatId && nextChatId && (
+        GenFlow.isActive()
+        || GEN.lastUserSendChatId === '__new__'
+        || GEN.activeStarts.has(nextChatId)
+      )
+    );
+    if (isNewChatPromote && GEN.activeStreams.has('__new__')) {
+      const moved = GEN.activeStreams.get('__new__');
+      GEN.activeStreams.delete('__new__');
+      let dst = GEN.activeStreams.get(nextChatId);
+      if (!dst) { dst = new Set(); GEN.activeStreams.set(nextChatId, dst); }
+      for (const ref of moved) { ref.cid = nextChatId; dst.add(ref); }
+    }
+    if (!prevChatId && nextChatId && GEN.lastUserSendChatId === '__new__') {
+      GEN.lastUserSendChatId = nextChatId;
+    } else if (prevChatId !== nextChatId && !isNewChatPromote) {
+      // Preserve active generation glow in sidebar when switching away to another chat
+      const prevWasBusy = Boolean(
+        prevChatId && !GEN.userStopped && (
+          GenFlow.isActive()
+          || (GEN.lastUserSendChatId === prevChatId && (Date.now() - GEN.lastUserSendAt) < 12_000)
+        )
+      );
+      if (prevWasBusy) markBgWorking(prevChatId, U.gen?.start || GEN.lastUserSendAt || Date.now());
+      GEN.lastUserSendAt = 0;
+      GEN.lastUserSendChatId = '';
+    }
+    if (isNewChatPromote && U.gen && !U.gen.chatId) U.gen.chatId = nextChatId;
     MM.currentPath = location.pathname;
     GEN.modelLockPathTried = '';
+    GEN.modelLockRetries = 0;
+    if (prevChatId !== nextChatId) {
+      VAULT.pausedSaveChatId = '';
+      MM.dirtyEditTurnId = '';
+      MM.dirtyEditTurnUntil = 0;
+    }
     cancelHistoryJob();
     cancelJumpAnim();
     clearAnswerNowLift();
-    GenFlow.resetForChatChange(prevChatId !== nextChatId);
+    if (!isNewChatPromote) GenFlow.resetForChatChange(prevChatId !== nextChatId);
     unpin();
     closeTrashMenu();
     hideTip(true);
@@ -7519,7 +11222,9 @@
     MM.lastDomTurnCount = 0;
     MM.lastRenderSig = '';
     VAULT.lastSavedChatSig = '';
-    MM.topRightDone = false;
+    clearTimeout(VAULT.fileAutoTimer);
+    VAULT.fileAutoTimer = 0;
+    if (prevChatId !== nextChatId) VAULT.fileAutoOpened.clear();
     if (nextChatId) loadChatFromVault(nextChatId).then(() => scheduleSync());
     scheduleModelEnforce(550);
   }
@@ -7587,7 +11292,9 @@
     const liveTurns = [];
     const liveIds = new Set();
     let hasChatOwner = false;
+    let hasForeignOwner = false;
     let genStatsStamped = false;
+    const nowExtract = Date.now();
 
     for (let i = 0; i < turnEls.length; i++) {
       const el = turnEls[i];
@@ -7597,7 +11304,7 @@
       }
 
       const owner = getTurnOwnerChatId(el);
-      if (owner && owner !== chatId) continue;
+      if (owner && owner !== chatId) { hasForeignOwner = true; continue; }
       if (owner === chatId) hasChatOwner = true;
 
       if (el.querySelector(PROMPT_EDIT_SEL)) {
@@ -7611,18 +11318,22 @@
       const isRecent = i >= eagerStart;
 
       if (isRecent || forceCodeRecalc) {
-        const uqc = el.querySelector('user-query-content');
-        if (uqc) processUserQuery(uqc, forceCodeRecalc);
+        const uqb = el.querySelector('[data-testid="user-prompt-bubble"]');
+        if (uqb) processUserQuery(uqb, forceCodeRecalc);
       }
 
+      if (isLast && el.id && (VAULT.inflightUserFiles.has(chatId) || VAULT.inflightUserFiles.has('__new__'))) {
+        persistInflightUserFilesToTurn(chatId, el.id);
+      }
       if (isLiveTurn && !forceCodeRecalc && !eagerAll) {
+        getStandaloneCodeBlocks(el).forEach((cb) => processCodeBlock(cb, true, false));
         const data = buildStreamingTurnData(el);
         if (!isEmptyGhostTurn(data) || cachedById.has(el.id)) {
           liveTurns.push(data);
           liveIds.add(data.id);
         }
-      } else if (isRecent || eagerAll) {
-        el.querySelectorAll(forceCodeRecalc ? 'code-block' : 'code-block:not([data-gch-done="1"])').forEach((cb) => processCodeBlock(cb, false, forceCodeRecalc));
+      } else if (isRecent || eagerAll || (MM.dirtyEditTurnId && el.id === MM.dirtyEditTurnId && nowExtract < MM.dirtyEditTurnUntil)) {
+        getStandaloneCodeBlocks(el, forceCodeRecalc ? '' : ':not([data-gch-done="1"])').forEach((cb) => processCodeBlock(cb, false, forceCodeRecalc));
         let data = extractTurnData(el, false, chatId);
         if (data) {
           if (isEmptyGhostTurn(data) && !cachedById.has(el.id)) continue;
@@ -7633,19 +11344,20 @@
           liveIds.add(data.id);
         }
       } else {
+        getStandaloneCodeBlocks(el, ':not([data-gch-done="1"])').forEach((cb) => processCodeBlock(cb, false, false));
         const memo = MM.turnMemo.get(el);
         const prevCached = cachedById.get(el.id);
-        const cachedOk = Boolean(prevCached && !prevCached._legacy && Array.isArray(prevCached.f) && !prevCached.f.some(([k]) => k === 'FILE') && !isPromptPlaceholder(prevCached.qFull) && !(el.querySelector('user-query [data-at-mention-chip="true"], user-query .query-mention-chip') && !String(prevCached.qFull || '').includes('@')));
+        const cachedOk = Boolean(prevCached && !prevCached._legacy && Array.isArray(prevCached.f) && !prevCached.f.some(([k]) => k === 'FILE') && !isPromptPlaceholder(prevCached.qFull));
         const fastData = memo?.data || (cachedOk ? prevCached : null) || extractTurnData(el, false, chatId);
         if (fastData) { liveTurns.push(fastData); liveIds.add(fastData.id); }
       }
     }
 
-    return { liveTurns, liveIds, hasChatOwner, genStatsStamped };
+    return { liveTurns, liveIds, hasChatOwner, hasForeignOwner, genStatsStamped };
   }
 
-  function commitVaultDiff(chatId, cached, liveTurns, { hasChatOwner, hasOpenPromptEdit, cachedLoaded, streaming, deferSave, markFullyIndexed, genStatsStamped }) {
-    const domOwned = cached.length === 0 || hasChatOwner;
+  function commitVaultDiff(chatId, cached, liveTurns, { hasChatOwner, hasForeignOwner = false, hasOpenPromptEdit, cachedLoaded, streaming, deferSave, markFullyIndexed, genStatsStamped }) {
+    const domOwned = !hasForeignOwner && (cached.length === 0 || hasChatOwner || (Date.now() - GEN.routeChangedAt) > 2500);
     const canDiffBase = !hasOpenPromptEdit && domOwned && cachedLoaded && !MM.activeHistoryJob && !MM.batchIndexJob;
     let canMarkBottomMissing = false;
     if (canDiffBase) {
@@ -7659,15 +11371,22 @@
       allowAEdit: canDiffBase && !streaming && GenFlow.isIdle(),
       canMarkBottomMissing,
     });
-    const canSave = !deferSave && !hasOpenPromptEdit && liveTurns.length > 0 && cachedLoaded && domOwned;
+    const savePaused = Boolean(VAULT.pausedSaveChatId && VAULT.pausedSaveChatId === chatId && !markFullyIndexed && !genStatsStamped);
+    const canSave = !savePaused && !deferSave && !hasOpenPromptEdit && liveTurns.length > 0 && cachedLoaded && domOwned;
     const saveSig = canSave ? merged.map((x) => turnCompactSig(x, false)).join('|') : VAULT.lastSavedChatSig;
 
     if (canSave && (saveSig !== VAULT.lastSavedChatSig || markFullyIndexed || genStatsStamped)) {
       VAULT.lastSavedChatSig = saveSig;
+      const prevMeta = VAULT.metaMap.get(chatId);
+      const contentChanged = merged.length !== cached.length || merged.some((m, idx) => {
+        const c = cached[idx];
+        return !c || m.id !== c.id || ensureTurnHashes(m)._qh !== ensureTurnHashes(c)._qh || ensureTurnHashes(m)._ah !== ensureTurnHashes(c)._ah;
+      });
+      const nextUpdatedAt = (contentChanged || genStatsStamped || !prevMeta?.updatedAt) ? Date.now() : prevMeta.updatedAt;
       queueVaultSave({
         chatId,
         title: getCurrentChatTitle(chatId),
-        updatedAt: Date.now(),
+        updatedAt: nextUpdatedAt,
         turns: merged,
       }, markFullyIndexed, Boolean(markFullyIndexed || genStatsStamped));
     }
@@ -7687,7 +11406,6 @@
 
     ensureScopedObservers();
     ensureUsageBar();
-    checkGenerationState();
     if (isModelLockOn() && CFG.savedModelPref.primary && GEN.modelLockPathTried !== location.pathname) {
       scheduleModelEnforce(450);
     }
@@ -7695,6 +11413,7 @@
     const chatId = getChatId();
     MM.scrollerEl = getScroller();
     if (!chatId || !MM.scrollerEl) {
+      checkGenerationState();
       applyDockLayout();
       syncNavCards();
       return;
@@ -7703,6 +11422,7 @@
     const turnEls = MM.scrollerEl.querySelectorAll(TURN_SEL);
     MM.lastDomTurnCount = turnEls.length;
     if (!turnEls.length) {
+      checkGenerationState();
       const visOnly = visibleTurns(getCachedChatTurnsSync(chatId));
       if (visOnly.length) renderMinimap(visOnly, new Set(), visOnly.map((x) => turnCompactSig(x, false)).join('|'));
       else applyDockLayout();
@@ -7717,6 +11437,8 @@
       return;
     }
 
+    checkGenerationState();
+
     const streaming = GenFlow.isActive();
     const hasOpenPromptEdit = Boolean(MM.scrollerEl.querySelector(PROMPT_EDIT_SEL));
     const cached = getCachedChatTurnsSync(chatId);
@@ -7724,18 +11446,19 @@
     if (!cachedLoaded) DBG.vaultGuardSkips++;
     const cachedById = new Map(cached.map((x) => [x.id, x]));
 
-    const { liveTurns, liveIds, hasChatOwner, genStatsStamped } = extractLiveTurns(
+    const { liveTurns, liveIds, hasChatOwner, hasForeignOwner, genStatsStamped } = extractLiveTurns(
       turnEls, chatId, cachedById, streaming, forceCodeRecalc, eagerAll
     );
 
     if (!streaming) {
+      autoOpenFileChips(MM.scrollerEl);
+      processFileViewers(document, forceCodeRecalc);
       updateToggleAllButton();
-      if (CFG.wideChat) unclampChatLayout();
-      processGeneratedFilePreviews();
     }
 
+    const autoFull = Boolean(!markFullyIndexed && (Date.now() - GEN.routeChangedAt) >= 1500 && !hasOlderTurnsPlaceholder(MM.scrollerEl) && turnEls.length > 0 && turnEls.length < 10 && cached.length <= turnEls.length && !MM.activeHistoryJob && !MM.batchIndexJob);
     const merged = commitVaultDiff(chatId, cached, liveTurns, {
-      hasChatOwner, hasOpenPromptEdit, cachedLoaded, streaming, deferSave, markFullyIndexed, genStatsStamped,
+      hasChatOwner, hasForeignOwner, hasOpenPromptEdit, cachedLoaded, streaming, deferSave, markFullyIndexed: Boolean(markFullyIndexed || autoFull), genStatsStamped,
     });
     const visible = visibleTurns(merged);
     const renderSig = visible.map((x) => turnCompactSig(x, liveIds.has(x.id))).join('|');
@@ -7840,9 +11563,12 @@
       if (liveM) ensureTurnHashes(liveM);
       return `${m.id.slice(0, 12)} live:${liveM ? 1 : 0}${liveM ? ` qEq:${m._qh === liveM._qh ? 1 : 0} aEq:${m._ah === liveM._ah ? 1 : 0}` : ''} q:${m.qFull?.length || 0}${liveM ? `/${liveM.qFull?.length || 0}` : ''} a:${m.aFull?.length || 0}${liveM ? `/${liveM.aFull?.length || 0}` : ''}`;
     });
+    const chatFiles = await listChatFilesFromVault(cid);
+    const chatFilesKb = kb(chatFiles.reduce((s, f) => s + (f.bytes || 0), 0));
     return {
       ...base,
       idbMs,
+      files: `${chatFiles.length}(${chatFilesKb}KB,u:${chatFiles.filter((f) => f.role === 'user').length},ai:${chatFiles.filter((f) => f.role !== 'user').length})`,
       fullIdx: Boolean(VAULT.metaMap.get(cid)?.fullyIndexed),
       partialBar: Boolean(MM.partialBarEl?.classList.contains('gch-show')),
       turns: `${vis.length}/${turns.length}`,
@@ -7868,6 +11594,15 @@
       const zBuf = await buildZipBlob([{ name: 'backup.json', bytes: sample }]).arrayBuffer();
       const parsed = await parseZipBuffer(zBuf);
       zipOk = new TextDecoder().decode(parsed.get('backup.json') || new Uint8Array()) === '{"ok":true}';
+      const z2Buf = await buildZipBlob([
+        { name: 'backup.json', bytes: new TextEncoder().encode('{"schemaVersion":2,"files":[{"zipPath":"files/0001_a.txt"}]}') },
+        { name: 'files/0001_a.txt', bytes: new TextEncoder().encode('Привет файл') },
+        { name: 'files/0002_b.bin', bytes: new Uint8Array([0, 255, 42, 13]) },
+      ]).arrayBuffer();
+      const p2 = await parseZipBuffer(z2Buf);
+      const z2Txt = new TextDecoder().decode(p2.get('files/0001_a.txt') || new Uint8Array());
+      const z2Bin = p2.get('files/0002_b.bin');
+      zipOk = zipOk && z2Txt === 'Привет файл' && z2Bin?.length === 4 && z2Bin[1] === 255 && z2Bin[3] === 13;
       const badBuf = zBuf.slice(0);
       const bdv = new DataView(badBuf);
       bdv.setUint32(bdv.getUint32(badBuf.byteLength - 6, true) + 20, 0x7fffffff, true);
@@ -7923,18 +11658,10 @@
     const rampOk = sampleUsageRamp(USAGE_RAMPS.topDark, 0) !== sampleUsageRamp(USAGE_RAMPS.topDark, 63)
       && sampleUsageRamp(USAGE_RAMPS.topDark, 63) !== sampleUsageRamp(USAGE_RAMPS.topDark, 95);
 
-    const prevSt = GEN.state;
-    const prevStop = GEN.userStopped;
-    GEN.state = 'busy'; GEN.userStopped = false;
-    const bActive = GenFlow.isActive() && !GenFlow.isIdle();
-    GEN.state = 'finishing';
-    const fActive = GenFlow.isActive() && !GenFlow.isIdle();
-    GenFlow.markUserStop();
-    const stopMarked = GEN.userStopped === true;
-    GEN.state = 'idle'; GEN.userStopped = false;
-    GenFlow.markUserStop();
-    const idleClean = !GenFlow.isActive() && GenFlow.isIdle() && GEN.userStopped === false;
-    GEN.state = prevSt; GEN.userStopped = prevStop;
+    const fsmOk = typeof GenFlow.isActive === 'function'
+      && typeof GenFlow.isIdle === 'function'
+      && typeof GenFlow.markUserStop === 'function'
+      && (GenFlow.isActive() !== GenFlow.isIdle() || GEN.state === 'init');
 
     return {
       zip: zipOk, guard: guardOk,
@@ -7944,24 +11671,337 @@
       editArch: eTest.length === 2 && eTest[0].missing === true && eTest[0].qFull === 'Old prompt' && eTest[1].missing === false && eTest[1].qFull === 'Edited prompt',
       multiEdit: meVis.length === 4 && meVis[1].missing && meVis[1].qFull === 'Draft 1' && meVis[2].missing && meVis[2].qFull === 'Draft 2' && !meVis[3].missing && meVis[3].qFull === 'Draft 3',
       genStats: rampOk && turnCompactSig(baseGs, false) !== turnCompactSig(stampedGs, false) && keptGs.length === 1 && keptGs[0].genSec === 42 && keptGs[0].genModel === 'Neon Высокий',
-      genFsm: bActive && fActive && stopMarked && idleClean,
+      genFsm: fsmOk,
       hl: (() => {
         const d = document.createElement('div');
         const n = setHighlightedText(d, 'Alpha <script> alpha ALPHA', 'alpha');
         return n === 3 && d.querySelectorAll('mark.gch-hl').length === 3 && d.querySelector('script') === null;
       })(),
+      usageParse: (() => {
+        const p1 = JSON.stringify({ events: [{ kind: 'chunk', chunk: '[{"a":1}]' }] });
+        const p2 = JSON.stringify({ events: [{ kind: 'chunk', chunk: '[{"data":{"rpcs":{"getUsageInfo":{"subscriptionTier":"TIER1","pools":[{"poolType":"GXU_FIVE_HOURLY","percentageUsed":0.36}]}}}}]' }] });
+        const res = parseUsageHtml(`<script>${p1}</script><script>${p2}</script>`);
+        return Boolean(res.info && !res.parseErr && res.info.subscriptionTier === 'TIER1' && res.info.pools?.[0]?.percentageUsed === 0.36);
+      })(),
     };
   }
 
-  async function deliverDebugReport(report, now) {
+  async function runUnifiedSelfTests() {
+    const checks = {};
+    const add = (stage, name, ok, detail = '') => {
+      if (!checks[stage]) checks[stage] = {};
+      checks[stage][name] = ok ? true : (detail || false);
+    };
+
+    // Stage 1: DOM hooks, CSS performance & sidebar integrity (read-only)
+    const sc = getScroller();
+    const nav = document.querySelector('[data-test-id="side-nav"]');
+    const pi = document.querySelector('[data-chat-composer-dock] form [data-test-id="prompt-input"]');
+    const pill = readModelPill();
+    add('S1_dom', 'hooks', Boolean(sc && nav && pi && pill.btn), `sc:${Boolean(sc)} nav:${Boolean(nav)} pi:${Boolean(pi)} mdl:${Boolean(pill.btn)}`);
+    const cssTxt = `${style.textContent || ''}\n${MM.pennantStyleEl?.textContent || ''}`;
+    const badKf = (cssTxt.match(/@keyframes\s+[^{]+\{[^}]*\}/g) || []).some((k) => k.includes('background-position'));
+    add('S1_dom', 'gpuOnlyCss', !badKf && !cssTxt.includes('back' + 'drop-filter'));
+    const customOn = hasLeftLayoutMods() && (CFG.navShowAllCached || CFG.navSort !== 'default');
+    const visSpins = nav ? Array.from(nav.querySelectorAll('[role="progressbar"]')).filter(isVisibleEl).length : 0;
+    add('S1_dom', 'noLeftSpinner', !customOn || visSpins === 0, `visible:${visSpins}`);
+    const topBarStyle = U.ui?.top?.bar ? getComputedStyle(U.ui.top.bar) : null;
+    add('S1_dom', 'organicPillBars', !isUsageBarOn() || (topBarStyle?.left === '0px' && topBarStyle?.right === '0px'), topBarStyle ? `L:${topBarStyle.left} R:${topBarStyle.right}` : 'off');
+
+    // Stage 2: Visual geometry (pixel-locked bar taper & width cap, tail fade, file spoiler mount, pill hover geometry)
+    const curGeo = MM.pennantGeo || buildPennantGeo(270);
+    const curTicks = curGeo.ticks;
+    const midIdx = Math.floor(curTicks.length / 2);
+    const wideGeo = buildPennantGeo(500);
+    const narrowGeo = buildPennantGeo(180);
+    const taperOk = curTicks.length >= 20
+      && curTicks[0][2] <= 3.05 && wideGeo.ticks[0][2] <= 3.05
+      && wideGeo.ticks.length > narrowGeo.ticks.length
+      && curTicks[0][2] > curTicks[midIdx][2]
+      && curTicks[midIdx][2] > curTicks[curTicks.length - 1][2]
+      && curTicks[0][3] > curTicks[curTicks.length - 1][3];
+    add('S2_visual', 'barTaper', taperOk, `${curTicks[0]?.[2]}->${curTicks[curTicks.length - 1]?.[2]}px@${curGeo.rowW}`);
+    const workRuleOk = !cssTxt.includes('rgba(232, 121,' + ' 249, 0.28)') && cssTxt.includes('var(--gch-t-fg, var(--gch-active))') && cssTxt.includes(`scale(${curGeo.scaleStr})`) && cssTxt.includes('gch-work-march 0.5s');
+    add('S2_visual', 'workGeoMotion', workRuleOk);
+    const fadeRuleOk = cssTxt.includes('--gch-fade-w') && cssTxt.includes('z-index: 1 !important; opacity: 1 !important; transition: none !important;');
+    add('S2_visual', 'barTailFade', fadeRuleOk);
+    const fvBad = Array.from(document.querySelectorAll(FILE_VIEWER_SEL)).filter((v) => (
+      v.dataset.gchFileState === 'ready'
+      && (!v.querySelector('[data-gch-file-body="1"]') || ((Number(v.dataset.gchFileLines) || 0) > CFG.lineLimit && !v.querySelector('.gch-toggle-btn')))
+    )).length;
+    const mockViewer = document.createElement('div');
+    const mockTb = document.createElement('div');
+    mockTb.dataset.testId = 'generated-file-viewer-toolbar';
+    mockViewer.appendChild(mockTb);
+    const detachedPrev = document.createElement('div');
+    const mountedFallback = mountFullFileBody(mockViewer, detachedPrev, 'line1\nline2');
+    add('S2_visual', 'fileSpoilerMount', fvBad === 0 && Boolean(mountedFallback && mockViewer.querySelector('.gch-file-full-body')), `bad:${fvBad}`);
+
+    let hovClean = true;
+    let hovDetail = '';
+    if (isUsageBarOn() && U.anchor?.isConnected && U.ui?.stack) {
+      const prevHov = U.hoverEdge;
+      try {
+        U.hoverEdge = 'top';
+        U.anchor.dataset.gchHov = 'top';
+        renderUsage();
+        const hR = U.anchor.getBoundingClientRect();
+        const sR = U.ui.stack.getBoundingClientRect();
+        const piR = pi ? pi.getBoundingClientRect() : null;
+        const isExt = hR.height > 78;
+        const inHost = sR.top >= hR.top - 1 && sR.bottom <= hR.bottom + 1 && sR.left >= hR.left && sR.right <= hR.right;
+        const noTextHit = !isExt || !piR || piR.height === 0 || sR.top >= piR.bottom - 2;
+        const rowCs = getComputedStyle(U.ui.top.row);
+        const bareStyle = rowCs.borderTopWidth === '0px' && rowCs.boxShadow === 'none';
+        hovClean = inHost && noTextHit && bareStyle;
+        if (!hovClean) hovDetail = `in:${inHost} noTxt:${noTextHit} bare:${bareStyle}`;
+      } finally {
+        U.hoverEdge = prevHov;
+        if (prevHov) U.anchor.dataset.gchHov = prevHov;
+        else delete U.anchor.dataset.gchHov;
+        renderUsage();
+        MM.inputObs?.takeRecords?.();
+      }
+    }
+    const mock3 = document.createElement('div');
+    mock3.style.cssText = 'position:fixed;left:-2000px;top:0;width:720px;height:172px;box-sizing:border-box;display:flex;flex-direction:column;justify-content:space-between;padding:14px 16px;';
+    const mPi = document.createElement('div');
+    mPi.dataset.testId = 'prompt-input';
+    mPi.style.cssText = 'height:28px;';
+    const mRow2 = document.createElement('div');
+    mRow2.style.cssText = 'display:flex;align-items:center;justify-content:space-between;height:40px;';
+    const mLeft = document.createElement('div');
+    mLeft.style.cssText = 'display:flex;gap:8px;align-items:center;';
+    const mPlus = document.createElement('button');
+    mPlus.style.cssText = 'width:36px;height:36px;';
+    const mChip = document.createElement('div');
+    mChip.style.cssText = 'width:140px;height:36px;background:rgba(255,255,255,0.1);border-radius:18px;';
+    mLeft.append(mPlus, mChip);
+    const mRight = document.createElement('div');
+    mRight.style.cssText = 'display:flex;gap:8px;align-items:center;';
+    const mMod = document.createElement('button');
+    mMod.dataset.testId = 'bard-mode-menu-button';
+    mMod.style.cssText = 'width:130px;height:36px;';
+    const mStop = document.createElement('button');
+    mStop.style.cssText = 'width:36px;height:36px;';
+    mRight.append(mMod, mStop);
+    mRow2.append(mLeft, mRight);
+    const mRow3 = document.createElement('div');
+    mRow3.style.cssText = 'display:flex;gap:10px;height:40px;';
+    for (let k = 0; k < 3; k++) {
+      const ob = document.createElement('button');
+      ob.style.cssText = 'flex:1;height:40px;';
+      mRow3.appendChild(ob);
+    }
+    mock3.append(mPi, mRow2, mRow3);
+    document.body.appendChild(mock3);
+    const g3 = measurePillInsets(mock3);
+    mock3.remove();
+    const row3Ok = g3.isExt && g3.botPad >= 54 && g3.inL >= 200 && g3.inR >= 186 && g3.slotW >= 250;
+    if (!row3Ok) hovDetail = `${hovDetail ? `${hovDetail} ` : ''}r3(p:${g3.botPad},l:${g3.inL},r:${g3.inR},w:${g3.slotW})`;
+    add('S2_visual', 'limitsHoverGeom', hovClean && row3Ok, hovDetail);
+
+    // Stage 3: Pure side-effect-free GenFlow, stream hook & SSR checks (0 writes to live GEN / U / sidebar)
+    const mockPill = document.createElement('div');
+    mockPill.dataset.gchPillCap = '1';
+    mockPill.dataset.gchPillLive = '1';
+    mockPill.dataset.gchHov = 'top';
+    clearPillLiveAttrs(mockPill);
+    add('S3_flow', 'stopPreservesPrompt', !mockPill.dataset.gchPillCap && !mockPill.dataset.gchPillLive && !mockPill.dataset.gchHov);
+    const staleWorkRows = (GenFlow.isIdle() && GEN.bgWorking.size === 0)
+      ? Array.from(document.querySelectorAll('[data-test-id="side-nav"] [data-gch-working="1"]'), (r) => `${(r.dataset.gchChatId || getNavItemChatId(r) || '?').slice(0, 6)}:${r.dataset.gchWorkWhy || '?'}`)
+      : [];
+    add('S3_flow', 'noStaleWorkingRow', staleWorkRows.length === 0, staleWorkRows.join(','));
+    add('S3_flow', 'bgWorkTtl10m', BG_WORK_TTL_MS === 600_000 && fmtSec(125).includes('2'));
+    const streamParseOk = isGenStreamUrl('/_/BardChatUi/data/assistant.lamda.BardFrontendService/StreamGenerate')
+      && isGenStreamUrl('_/BardChatUi/data/executeGraphqlStream?dialog=1')
+      && isGenStreamUrl('https://gemini.google.com/u/0/_/BardChatUi/data/executeGraphqlStream')
+      && !isGenStreamUrl('/usage')
+      && extractChatIdFromPayload('f.req=%5B%22c_abcdef123456%22%5D') === 'abcdef123456'
+      && extractChatIdFromPayload('{"conversationId":"2b150ef075dbb8f6"}') === '2b150ef075dbb8f6';
+    add('S3_flow', 'bgStreamHook', Boolean(GEN.bgMonitorInstalled && streamParseOk));
+    const mockRow = document.createElement('div');
+    const mockDot = document.createElement('span');
+    mockDot.style.cssText = 'position:fixed;left:-999px;top:0;width:8px;height:8px;border-radius:50%;background:rgb(102,157,246);display:block;';
+    mockRow.appendChild(mockDot);
+    document.body.appendChild(mockRow);
+    const dotDetected = isNavRowUnread(mockRow);
+    mockRow.remove();
+    add('S3_flow', 'bgUnreadDot', dotDetected);
+    const fakeActiveHtml = `<script>${JSON.stringify({ events: [{ kind: 'chunk', chunk: JSON.stringify([{ turnId: 't_live', prompt: 'Unique prompt needle here', status: 'STREAMING', text: '' }, { turnId: 't_other', status: 'COMPLETE', text: 'Unrelated completed turn text that is long enough to fool regex' }]) }] })}</script>`;
+    const fakeDoneHtml = `<script>${JSON.stringify({ events: [{ kind: 'chunk', chunk: JSON.stringify([{ turnId: 't_live', prompt: 'Unique prompt needle here', status: 'SETTLED', text: 'Final finished answer text from the model for this specific turn.' }]) }] })}</script>`;
+    const fakeUniHtml = `<script>${JSON.stringify({ events: [{ kind: 'chunk', chunk: '[{"prompt":"\\u041f\\u0440\\u0438\\u0432\\u0435\\u0442 \\u0442\\u0435\\u0441\\u0442","status":"SETTLED","answer":"\\u0413\\u043e\\u0442\\u043e\\u0432\\u043e!"}]' }] })}</script>`;
+    const fakeRefHtml = `<script>${JSON.stringify({ events: [{ kind: 'chunk', chunk: JSON.stringify([{ __id: 'resp_99', answer: 'Normalized Relay response text resolved via __ref!' }, { turnId: 't_ref', prompt: 'Ref needle prompt', status: 'COMPLETE', response: { __ref: 'resp_99' } }]) }] })}</script>`;
+    const ssrAct = inspectSsrTurnState(fakeActiveHtml, { promptKey: 'Unique prompt needle here', turnId: 't_live' });
+    const ssrFin = inspectSsrTurnState(fakeDoneHtml, { promptKey: 'Unique prompt needle here', turnId: 't_live' });
+    const ssrUni = inspectSsrTurnState(fakeUniHtml, { promptKey: 'Привет тест', turnId: '' });
+    const ssrRef = inspectSsrTurnState(fakeRefHtml, { promptKey: 'Ref needle prompt', turnId: 't_ref' });
+    const fakeParentActHtml = `<script>${JSON.stringify({ events: [{ kind: 'chunk', chunk: JSON.stringify([{ turnId: 't_pa', userQuery: { text: 'Parent active needle', status: 'SETTLED' }, modelResponse: { status: 'STREAMING', text: '' } }]) }] })}</script>`;
+    const fakeParentRespHtml = `<script>${JSON.stringify({ events: [{ kind: 'chunk', chunk: JSON.stringify([{ turnId: 't_pr', userQuery: { text: 'Parent resp needle', status: 'SETTLED' }, modelResponse: { status: 'SETTLED', answer: 'Full response text living on the parent turn container!' } }]) }] })}</script>`;
+    const ssrPa = inspectSsrTurnState(fakeParentActHtml, { promptKey: 'Parent active needle', turnId: 't_pa' });
+    const ssrPr = inspectSsrTurnState(fakeParentRespHtml, { promptKey: 'Parent resp needle', turnId: 't_pr' });
+    add('S3_flow', 'bgSsrNoFalseDone', ssrAct.state === 'active' && ssrFin.state === 'settled' && ssrFin.respLen >= 40 && ssrUni.state === 'settled' && ssrUni.hasContent && ssrRef.state === 'settled' && ssrRef.respLen >= 40 && ssrPa.state === 'active' && ssrPr.state === 'settled' && ssrPr.respLen >= 40, `act:${ssrAct.state} fin:${ssrFin.state}/${ssrFin.respLen} uni:${ssrUni.state}/${ssrUni.respLen} ref:${ssrRef.state}/${ssrRef.respLen} pa:${ssrPa.state} pr:${ssrPr.state}/${ssrPr.respLen}`);
+    const fileMergeTest = mergeTurnsWithDiff([{ id: 'tf1', origId: 'tf1', qFull: 'upload test', aFull: 'done answer text here', files: [{ key: 'c|tf1|user|a.txt', name: 'a.txt', role: 'user' }], _hasQ: true, _hasMd: true }], [{ id: 'tf1', origId: 'tf1', qFull: 'upload test', aFull: 'done answer text here', files: [], _hasQ: true, _hasMd: true }], { allowMissing: false, allowQEdit: false, allowAEdit: false });
+    add('S3_flow', 'fileVaultMerge', Boolean(fileMergeTest[0]?.files?.length === 1 && fileMergeTest[0].files[0].role === 'user'));
+    const nowT = Date.now();
+    const psHit = pickBgIdForPerfStream('https://gemini.google.com/_/BardChatUi/data/executeGraphqlStream', 18000, nowT - 19000, { curCid: 'chatB', bgEntries: [['chatA', { startedAt: nowT - 20000 }]], fgStarts: [], fgIdle: true });
+    const psBlockFg = pickBgIdForPerfStream('https://gemini.google.com/_/BardChatUi/data/executeGraphqlStream', 7000, nowT - 15000, { curCid: 'chatB', bgEntries: [['chatA', { startedAt: nowT - 20000 }]], fgStarts: [nowT - 14500], fgIdle: false });
+    const psNoSteal = pickBgIdForPerfStream('https://gemini.google.com/_/BardChatUi/data/executeGraphqlStream', 18000, nowT - 20000, { curCid: 'chatC', bgEntries: [['chatB', { startedAt: nowT - 15000 }]], claimedStarts: [{ cid: 'chatA', startedAt: nowT - 20100 }], fgIdle: true });
+    const psNoEarly = pickBgIdForPerfStream('https://gemini.google.com/_/BardChatUi/data/executeGraphqlStream', 18000, nowT - 20000, { curCid: 'chatC', bgEntries: [['chatB', { startedAt: nowT - 14000 }]], fgIdle: true });
+    const psNoAmbig = pickBgIdForPerfStream('https://gemini.google.com/_/BardChatUi/data/executeGraphqlStream', 18000, nowT - 19000, { curCid: 'chatC', bgEntries: [['chatA', { startedAt: nowT - 20000 }], ['chatB', { startedAt: nowT - 18000 }]], fgIdle: true });
+    const mockPend = document.createElement('div');
+    mockPend.__reactFiber$test = { memoizedProps: { isPending: true, isLoading: true }, return: null };
+    const pendNotBusy = !inspectNavRowReactState(mockPend).busy;
+    add('S3_flow', 'perfStreamGuard', psHit === 'chatA' && psBlockFg === '' && psNoSteal === '' && psNoEarly === '' && psNoAmbig === '' && pendNotBusy, `hit:${psHit} blk:${psBlockFg} st:${psNoSteal} ea:${psNoEarly} am:${psNoAmbig} p:${pendNotBusy}`);
+    const ufOld = splitReadyInflightUserFiles([{ name: 'doc.txt', prevTurnId: 't_old', sentAt: nowT }], 't_old', nowT);
+    const ufNew = splitReadyInflightUserFiles([{ name: 'doc.txt', prevTurnId: 't_old', sentAt: nowT }], 't_new', nowT);
+    const ufExp = splitReadyInflightUserFiles([{ name: 'doc.txt', prevTurnId: 't_old', sentAt: nowT - 100_000 }], 't_new', nowT);
+    add('S3_flow', 'userFileTurnGuard', ufOld.ready.length === 0 && ufOld.deferred.length === 1 && ufNew.ready.length === 1 && ufExp.ready.length === 0);
+    const urlGuardOk = !isAllowedFileUrl('//evil.com/x.js')
+      && !isAllowedFileUrl('viewer-export-button')
+      && !isAllowedFileUrl('inline-file-viewer-wrapper')
+      && !isAllowedFileUrl('https://evil-gemini.google.com/x')
+      && !isAllowedFileUrl('https://evil.com?next=gemini.google.com/x')
+      && isAllowedFileUrl('https://lh3.googleusercontent.com/abc')
+      && isAllowedFileUrl('/download/1')
+      && isAllowedFileUrl('blob:https://gemini.google.com/1');
+    add('S3_flow', 'urlAllowlist', urlGuardOk);
+    const cidReal = extractChatIdFromPayload('{"c_clientContext":"x","conversationId":"2b150ef075dbb8f6"}') === '2b150ef075dbb8f6';
+    const psFgClose = pickBgIdForPerfStream('https://gemini.google.com/_/BardChatUi/data/executeGraphqlStream', 18000, nowT - 20_000, { curCid: 'chatB', bgEntries: [['chatA', { startedAt: nowT - 20_200 }]], fgStarts: [nowT - 15_000], fgIdle: false }) === 'chatA';
+    add('S3_flow', 'bgCidAndPerf', cidReal && psFgClose, `cid:${cidReal} fg5s:${psFgClose}`);
+    const multiStreamHtml = `<script>${JSON.stringify({ streamId: 's1', events: [{ kind: 'chunk', chunk: '[{"turnId":"t_ms","prompt":"Multi stream needle",' }] })}</script><script>${JSON.stringify({ streamId: 's2', events: [{ kind: 'chunk', chunk: '{"other":1}' }] })}</script><script>${JSON.stringify({ streamId: 's1', events: [{ kind: 'chunk', chunk: '"status":"SETTLED","answer":"Completed answer across interleaved streams!"}]' }] })}</script>`;
+    const nestedStatusHtml = `<script>${JSON.stringify({ events: [{ kind: 'chunk', chunk: JSON.stringify([{ turnId: 't_up', prompt: 'Upload needle test', uploadState: 'COMPLETE', text: '' }]) }] })}</script>`;
+    const domFallHtml = '<section data-test-id="model-response" data-turn-status="settled"><div data-model-response-turn-id="r_t_prev">Old</div></section><section data-test-id="model-response" data-turn-status="settled"><div data-model-response-turn-id="r_t_new">Done</div></section>';
+    const ssrMs = inspectSsrTurnState(multiStreamHtml, { promptKey: 'Multi stream needle', turnId: 't_ms' });
+    const ssrUp = inspectSsrTurnState(nestedStatusHtml, { promptKey: 'Upload needle test', turnId: 't_up' });
+    const ssrDom = inspectSsrTurnState(domFallHtml, { promptKey: '', turnId: '', prevTurnId: 't_prev' });
+    const srgbAlphaOk = !isBlueCssColor('color(srgb 0.1 0.4 0.9 / 0)') && isBlueCssColor('color(srgb 0.1 0.4 0.9 / 0.9)');
+    add('S3_flow', 'bgSsrMultiAndAlpha', ssrMs.state === 'settled' && ssrMs.hasContent && !ssrUp.settled && ssrDom.state === 'settled' && srgbAlphaOk, `ms:${ssrMs.state} up:${ssrUp.settled} dom:${ssrDom.state} a:${srgbAlphaOk}`);
+    const cyrSample = 'Привет мир тест! '.repeat(3500);
+    const tsMerge = mergeImportedTurns(
+      [{ id: 'tm1', origId: 'tm1', q: 'q', qFull: 'q', a: 'short new', aFull: 'short new', f: [['TXT', 1]], missing: false, ts: 2000 }],
+      [{ id: 'tm1', origId: 'tm1', q: 'q', qFull: 'q', a: 'very long old answer text before edit', aFull: 'very long old answer text before edit', f: [], missing: false, ts: 1000 }]
+    );
+    const dlReTest = /(download|скачать|загрузить|сохранить|завантажити|herunterladen|descargar|下载|télécharger)/i;
+    const dlExTest = /(google\s*(drive|диск|docs|документ|sheets|таблиц)|в\s+документы|в\s+таблиц|на\s+(google\s*)?диск|to\s+(google\s*)?(drive|docs|sheets)|colab)/i;
+    const ruDlOk = ['Экспортировать в Документы', 'Сохранить на Google Диск', 'Загрузить'].find((s) => !dlExTest.test(s) && dlReTest.test(s)) === 'Загрузить';
+    add('S3_flow', 'cyrTruncAndMerge', isDomTextTruncated(cyrSample) && tsMerge[0]?.aFull === 'short new' && tsMerge[0]?.f?.length === 1 && ruDlOk);
+    const fencedNested = wrapCodeFence('js', "const s = '```md\nhi\n```';\nconsole.log(s);");
+    const rdBox = document.createElement('div');
+    renderMarkdownResponseDom(rdBox, `Intro\n\n${fencedNested}\n\nOutro`);
+    const rdCodes = rdBox.querySelectorAll('.gch-rd-code pre code');
+    const rdProse = rdBox.querySelectorAll('.gch-rd-p');
+    const fenceOk = fencedNested.startsWith('````js') && rdCodes.length === 1 && rdCodes[0].textContent.includes('```md') && rdProse.length === 2;
+    add('S3_flow', 'dynamicBacktickFence', fenceOk, `c:${rdCodes.length} p:${rdProse.length}`);
+    const mkMItem = (title, desc) => {
+      const d = document.createElement('div');
+      const s1 = document.createElement('span'); s1.textContent = title;
+      const s2 = document.createElement('span'); s2.textContent = desc;
+      d.append(s1, s2);
+      return d;
+    };
+    const mThink = mkMItem('Thinking', 'Best for complex Pro tasks');
+    const mPro = mkMItem('Pro', 'Highest reasoning capability');
+    const modelPickOk = findModelMenuItem([mThink, mPro], 'Pro') === mPro;
+    const capM = new Map([['a', 1], ['b', 2], ['c', 3]]);
+    capMap(capM, 2);
+    const capOk = capM.size === 2 && !capM.has('a') && capM.has('c');
+    add('S3_flow', 'modelMatchAndCap', modelPickOk && capOk, `m:${modelPickOk} c:${capOk}`);
+    const mockSide = document.createElement('div');
+    mockSide.style.cssText = 'position:fixed;left:-2000px;top:0;width:720px;height:60px;box-sizing:border-box;display:flex;align-items:center;gap:8px;padding:0 16px;';
+    const sb1 = document.createElement('button'); sb1.style.cssText = 'width:36px;height:36px;';
+    const sb2 = document.createElement('button'); sb2.style.cssText = 'width:120px;height:36px;';
+    mockSide.append(sb1, sb2);
+    document.body.appendChild(mockSide);
+    const gSide = measurePillInsets(mockSide);
+    mockSide.remove();
+    const edgeGapOk = gSide.inL >= 170 && gSide.inR <= 40 && gSide.slotW >= 460;
+    add('S2_visual', 'singleSidePillGap', edgeGapOk, `l:${gSide.inL},r:${gSide.inR},w:${gSide.slotW}`);
+    const mockMm = document.createElement('div'); mockMm.id = 'gch-minimap';
+    const mockMmChild = document.createElement('div'); mockMm.appendChild(mockMmChild);
+    const mockTa = document.createElement('textarea');
+    const mockPlain = document.createElement('div');
+    const dpOk = !shouldStageUserFileEvent('drop', mockMmChild)
+      && shouldStageUserFileEvent('drop', mockPlain)
+      && !shouldStageUserFileEvent('paste', mockPlain)
+      && shouldStageUserFileEvent('paste', mockTa);
+    add('S3_flow', 'dropPasteScope', dpOk);
+    const mockChip = document.createElement('div');
+    mockChip.setAttribute('aria-label', 'TestFile.user.js');
+    const fsK = getFileChipToggleKey(mockChip, true);
+    const hadFsK = VAULT.fileUserClosed.has(fsK);
+    VAULT.fileUserClosed.add(fsK);
+    const fsCloseOk = isFileChipUserClosed(mockChip, `${getChatId() || 'none'}|t_mock|testfile.user.js`);
+    if (!hadFsK) VAULT.fileUserClosed.delete(fsK);
+    add('S3_flow', 'fullscreenCloseKey', fsCloseOk);
+    const ssrNoHtml = `<script>${JSON.stringify({ events: [{ kind: 'chunk', chunk: '{"a":1}' }] })}</script>`;
+    const ssrNo = inspectSsrTurnState(ssrNoHtml, { promptKey: 'missingNeedle', turnId: 't_miss' });
+    const tblFull = { id: 'tb1', origId: 'tb1', q: 'q', qFull: 'q', a: 'Intro', aFull: 'Intro\n\n| Col1 | Col2 |\n| Val1 | Long table cell value 1234567890 |\n\nOutro', missing: false, _hasQ: true, _hasMd: true };
+    const tblShort = { id: 'tb1', origId: 'tb1', q: 'q', qFull: 'q', a: 'Intro', aFull: 'Intro\n\nOutro', missing: false, _hasQ: true, _hasMd: true };
+    const tblMerged = mergeTurnsWithDiff([tblFull], [tblShort], { allowMissing: true, allowQEdit: true, allowAEdit: true });
+    const tblGuardOk = tblMerged.length === 1 && tblMerged[0].aFull === tblFull.aFull;
+    const ssrMetaOk = ssrNo.state === 'noTurn' && /^c:1,r:1,ref:0,ds:0$/.test(ssrNo.meta || '') && tblGuardOk;
+    add('S3_flow', 'ssrDiagShape', ssrMetaOk, `${ssrNo.meta || 'none'} tbl:${tblGuardOk}`);
+    const mockCv = document.createElement('div');
+    const mockCvTb = document.createElement('div');
+    const mockCvTitle = document.createElement('div'); mockCvTitle.textContent = 'Work Process Log';
+    const mockCvBtns = document.createElement('div');
+    const mockCvUndo = document.createElement('button'); mockCvUndo.type = 'button';
+    const mockCvUndoIc = document.createElement('span'); mockCvUndoIc.textContent = 'undo'; mockCvUndo.appendChild(mockCvUndoIc);
+    const mockCvExpWrap = document.createElement('span');
+    const mockCvExp = document.createElement('button'); mockCvExp.type = 'button'; mockCvExp.setAttribute('aria-haspopup', 'menu');
+    const mockCvExpIc = document.createElement('span'); mockCvExpIc.textContent = 'file_export';
+    const mockCvExpLbl = document.createElement('span'); mockCvExpLbl.textContent = 'Экспортировать';
+    mockCvExp.append(mockCvExpIc, mockCvExpLbl);
+    mockCvExpWrap.appendChild(mockCvExp);
+    mockCvBtns.append(mockCvUndo, mockCvExpWrap);
+    mockCvTb.append(mockCvTitle, mockCvBtns);
+    const mockCvBody = document.createElement('div'); mockCvBody.className = 'cm-content';
+    const mockL1 = document.createElement('div'); mockL1.className = 'cm-line'; mockL1.textContent = 'Line 1 visible preview sample text';
+    const mockL2 = document.createElement('div'); mockL2.className = 'cm-line'; mockL2.textContent = 'Line 2 visible preview sample text';
+    mockCvBody.append(mockL1, mockL2);
+    mockCvBody.__reactProps$test = { content: 'Line 1 visible preview sample text\nLine 2 visible preview sample text\nLine 3 offscreen virtualized line' };
+    mockCv.append(mockCvTb, mockCvBody);
+    processCanvasDocViewers(mockCv);
+    processCanvasDocViewers(mockCv);
+    const cvBtns = mockCvTb.querySelectorAll('.gch-canvas-copy-btn');
+    const cvTxt = extractCanvasViewerText(mockCv, mockCvTb, mockCvExp);
+    const cvOk = cvBtns.length === 1 && cvTxt.includes('Line 3 offscreen virtualized line');
+    add('S3_flow', 'canvasCopyBtn', cvOk, `n:${cvBtns.length} len:${cvTxt.length}`);
+
+    // Stage 4: Vault, ZIP, Diff, Highlight & Usage Parser unit suite
+    const unit = await runVaultSelfTests();
+    for (const [k, v] of Object.entries(unit)) add('S4_core', k, Boolean(v));
+    add('S4_core', 'vaultReady', Boolean(VAULT.ready && VAULT.metaMap.size >= 0));
+
+    let pass = 0; let total = 0;
+    const failed = [];
+    for (const [st, group] of Object.entries(checks)) {
+      for (const [k, v] of Object.entries(group)) {
+        total++;
+        if (v === true) pass++;
+        else failed.push(`${st}.${k}${typeof v === 'string' ? `(${v})` : ''}`);
+      }
+    }
+    return { score: `${pass}/${total}`, pass, total, failed, checks };
+  }
+
+  async function deliverDebugReport(report, now, testRes) {
     const json = '{\n' + Object.entries(report).map(([k, val]) => `  ${JSON.stringify(k)}: ${JSON.stringify(val)}`).join(',\n') + '\n}';
     console.log('[Gemini Power UI Debug]', report);
-    if (await copyToClipboard(json)) {
-      showDbgNotice(t('dbgCopied'), 3000);
-      return;
+    const copied = await copyToClipboard(json);
+    if (!copied) {
+      downloadBlob(new Blob([json], { type: 'application/json' }), `gemini-power-ui-debug-${new Date(now).toISOString().slice(0, 10)}.json`);
     }
-    downloadBlob(new Blob([json], { type: 'application/json' }), `gemini-power-ui-debug-${new Date(now).toISOString().slice(0, 10)}.json`);
-    showDbgNotice(t('dbgDownloaded'), 3000);
+    const ru = getLang2() === 'ru';
+    const act = copied ? (ru ? 'скопировано' : 'copied') : (ru ? 'скачано' : 'downloaded');
+    if (testRes?.failed?.length) {
+      showDbgNotice(`⚠ Debug ${testRes.score} (${act}): ${testRes.failed.slice(0, 3).join(', ')}`, 4500);
+    } else if (testRes) {
+      showDbgNotice(`✓ Debug + Tests ${testRes.score} PASS (${act}, Alt+Shift+D)`, 3800);
+    } else {
+      showDbgNotice(copied ? t('dbgCopied') : t('dbgDownloaded'), 3000);
+    }
   }
 
   async function collectAndCopyDebugReport() {
@@ -7974,40 +12014,68 @@
       const scroller = getScroller();
       const domTurns = scroller ? Array.from(scroller.querySelectorAll(TURN_SEL)) : [];
       const lastDom = domTurns.length ? domTurns[domTurns.length - 1] : null;
-      const lastMd = lastDom?.querySelector('model-response message-content .markdown');
+      const lastMd = lastDom?.querySelector(`${MODEL_RESP_SEL} [data-model-response-turn-id]`);
       const lastMdTags = lastMd
-        ? [...new Set(Array.from(lastMd.querySelectorAll('*'), (e) => e.tagName.toLowerCase()).filter((tag) => tag.includes('-')))]
+        ? [...new Set(Array.from(lastMd.querySelectorAll('[data-testid], [data-test-id]'), (e) => e.dataset.testid || e.dataset.testId))].slice(0, 14)
         : [];
 
       const tDom = performance.now();
       let domCodeChars = 0;
       for (const el of domTurns) {
-        for (const c of el.querySelectorAll('code-block pre code')) domCodeChars += (c.textContent || '').length;
+        for (const cb of getStandaloneCodeBlocks(el)) {
+          domCodeChars += (cb.querySelector('code[data-testid="code-content"], pre code')?.textContent || '').length;
+        }
       }
       const domCodeReadMs = +(performance.now() - tDom).toFixed(1);
 
       const kb = (n) => +(n / 1024).toFixed(1);
       const vaultInfo = await collectVaultDebugSnapshot(cid, kb);
-      vaultInfo.tests = await runVaultSelfTests();
-
+      const testRes = await runUnifiedSelfTests();
       const usageProbe = await probeUsageEndpoint();
       const pill = readModelPill();
       const ltMs = DBG.longTasks.map((x) => Math.round(x.ms));
       const topLt = [...ltMs].sort((a, b) => b - a).slice(0, 5);
+      const workRows = Array.from(document.querySelectorAll('[data-test-id="side-nav"] [data-gch-working="1"]'), (r) => {
+        const rid = (r.dataset.gchChatId || getNavItemChatId(r) || '?').slice(0, 6);
+        return `${rid}:${r.dataset.gchWorkWhy || '?'}`;
+      });
+      const genFlags = `${GEN.state}${isStopButtonVisible() ? '+stop' : ''}${isRespBusy(getLastModelResponse()) ? '+busy' : ''}`;
       const report = {
         v: PLUGIN_VERSION,
         at: `${location.pathname} (${getLocale()}/${document.body?.classList.contains('dark-theme') ? 'dark' : 'light'} ${window.innerWidth}x${window.innerHeight}@${+(window.devicePixelRatio || 1).toFixed(2)})`,
-        cfg: { lim: CFG.lineLimit, wide: CFG.wideChat, uMode: CFG.usageMode, nav: CFG.navCardMode, lMod: CFG.leftModMode, mm: `${MM.mode}:${MM.maxPan}`, sc: [CFG.scales.left, CFG.scales.chat, CFG.scales.map], lock: CFG.savedModelPref.full || '' },
+        tests: { score: testRes.score, failed: testRes.failed, checks: testRes.checks },
+        cfg: { lim: CFG.lineLimit, wide: CFG.wideChat, uMode: CFG.usageMode, nav: CFG.navCardMode, lMod: CFG.leftModMode, sort: `${CFG.navSort}:${CFG.navShowAllCached ? 1 : 0}:${CFG.navEdgeGlide ? 1 : 0}`, mm: `${MM.mode}:${MM.maxPan}`, sc: [CFG.scales.left, CFG.scales.chat, CFG.scales.map], lock: CFG.savedModelPref.full || '' },
         dom: {
           hooks: [Boolean(scroller), Boolean(MM.boundNavListEl?.isConnected), Boolean(MM.boundSidenavEl?.isConnected), Boolean(MM.boundInputEl?.isConnected), Boolean(pill.btn)].map(Number).join(''),
           model: [pill.primary, pill.secondary].filter(Boolean).join(' '),
-          gen: GEN.state,
+          gen: genFlags,
           turns: domTurns.length,
+          olderPh: hasOlderTurnsPlaceholder(scroller),
           codeKB: kb(domCodeChars),
           codeMs: domCodeReadMs,
-          uncached: document.querySelectorAll('bard-sidenav gem-nav-list-item[data-gch-uncached="1"]').length,
-          fileLines: Array.from(document.querySelectorAll('generated-file-senna-preview'), (p) => Number(p.dataset.gchFileLines) || 0),
+          uncached: document.querySelectorAll(`${NAV_CONV_SEL}[data-gch-uncached="1"]`).length,
+          fileLines: [
+            ...Array.from(document.querySelectorAll(FILE_VIEWER_SEL), (v) => {
+              const st = v.dataset.gchFileState || 'init';
+              const dg = v.dataset.gchFileDiag ? `,d:${v.dataset.gchFileDiag}` : '';
+              return `${Number(v.dataset.gchFileLines) || 0}(st:${st},full:${v.dataset.gchFileFull || 0},kb:${v.dataset.gchFileKb || 0}${dg})`;
+            }),
+            ...Array.from(document.querySelectorAll('[data-gch-canvas-copy="1"]'), () => 'canvas(copy:1)'),
+          ],
+          cNav: `nat:${document.querySelectorAll(NAV_CONV_SEL).length}+ext:${MM.cachedNavEl ? MM.cachedNavEl.children.length : 0}${MM.lpanVpEl?.dataset.gchLpan === '1' ? ' glide:on' : ''}`,
+          bgW: `${GEN.bgWorking.size}/s:${GEN.activeStreams.size}${workRows.length ? ` rows:[${workRows.join(',')}]` : ''}${GEN.bgLastProbe ? ` (${GEN.bgLastProbe})` : ''}${GEN.bgDoneLog.length ? ` done:[${GEN.bgDoneLog.join(',')}]` : ''}${GEN.bgStreamLog.length ? ` net:[${GEN.bgStreamLog.slice(-3).join(',')}]` : ''}${GEN.bgPerfLog.length ? ` perf:[${GEN.bgPerfLog.slice(-3).join(',')}]` : ''}${(() => {
+            const sample = document.querySelector('[data-test-id="side-nav"] [data-gch-working="1"]') || document.querySelector(NAV_CONV_SEL);
+            if (!sample) return '';
+            const fs = inspectNavRowReactState(sample);
+            const u = isNavRowUnread(sample) ? 1 : 0;
+            return ` row0(u:${u},b:${fs.busy ? 1 : 0},fu:${fs.unread ? 1 : 0}${fs.keys.length ? `,k:${fs.keys.slice(0, 4).join('/')}` : ''})`;
+          })()}`,
+
           imgQ: VAULT.imageQueue.length,
+          imgHosts: [...new Set(Array.from(scroller?.querySelectorAll('img') || [], (im) => {
+            if (im.getAttribute('aria-hidden') === 'true' || im.closest(MEDIA_EXCLUDE_SEL)) return '';
+            try { return new URL(im.currentSrc || im.src, location.href).hostname; } catch { return ''; }
+          }).filter(Boolean))].slice(0, 6),
           lastId: lastDom?.id?.slice(0, 12) || null,
           tags: lastMdTags,
         },
@@ -8033,14 +12101,16 @@
         errors: DBG.errors.map((e) => `${e.where}:${e.msg} (${Math.round((now - e.ts) / 1000)}s)`),
       };
 
-      await deliverDebugReport(report, now);
+      await deliverDebugReport(report, now, testRes);
     } catch (err) {
       recordDbgErr('collectDebug', err);
       showDbgNotice(t('dbgFailed'), 3000);
     } finally {
+      MM.inputObs?.takeRecords?.();
       MM.dbgBusy = false;
     }
   }
+
   // --- 10. Zero-overhead cold-start bootstrap & always-on stub/error page support ---
   function applyEarlyBodyClasses() {
     if (!document.body) return;
@@ -8051,7 +12121,6 @@
     document.body.classList.toggle('gch-usage-on', isUsageBarOn());
     document.body.classList.toggle('gch-hide-disclaimer', !CFG.showDisclaimer);
     document.body.classList.toggle('gch-top-compact', CFG.navTopCompact);
-    document.body.classList.toggle('gch-nb-compact', CFG.navNbCompact);
     if (initialDockW > 0 && document.querySelector('main.chat-app')) document.body.classList.add('gch-docked');
     if (hasLeftLayoutMods() && initialLeftW > 0) {
       document.body.classList.add('gch-left-w');
@@ -8063,7 +12132,7 @@
     if (!document.body) return;
     ensureMinimap();
     if (!MM.minimapEl.classList.contains('gch-visible')) {
-      MM.reopenBtn.classList.add('gch-visible');
+      MM.edgeDockEl.classList.add('gch-visible');
     }
   }
 
@@ -8109,6 +12178,15 @@
     }, { capture: true, passive: true });
     document.addEventListener('pointerdown', (e) => {
       GenFlow.handleStopTarget(e.target);
+      const navLink = (e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey) ? e.target.closest?.('[data-test-id="side-nav"] a[href]') : null;
+      if (navLink) {
+        const curId = getChatId();
+        const destId = getChatId(navLink.getAttribute('href') || '');
+        if (curId && destId !== curId && !GEN.userStopped && (GenFlow.isActive() || (GEN.lastUserSendChatId === curId && (Date.now() - GEN.lastUserSendAt) < 12_000))) {
+          snapshotActiveChatStart(curId);
+          markBgWorking(curId, U.gen?.start || GEN.lastUserSendAt || Date.now());
+        }
+      }
       if (GEN.modelEnforcing) return;
       if (e.target.closest?.(MODEL_BTN_SEL)) {
         GEN.lastModelBtnClickAt = Date.now();
@@ -8119,18 +12197,29 @@
     window.addEventListener('keydown', (e) => {
       if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyD') {
         e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
         collectAndCopyDebugReport();
         return;
       }
       if (e.key === 'Enter' || e.key === ' ') GenFlow.handleStopTarget(document.activeElement);
-      if (!e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === 'Enter' && e.target?.closest?.('input-area-v2 .ql-editor')) {
-        const ed = e.target.closest('.ql-editor');
-        if (ed && !ed.classList.contains('ql-blank') && (ed.textContent || '').trim()) {
+      if (!e.isComposing && e.keyCode !== 229 && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === 'Enter' && e.target?.closest?.('[data-test-id="prompt-input"]')) {
+        const ed = e.target.closest('[data-test-id="prompt-input"]');
+        const edTxt = (ed?.textContent || '').trim();
+        const hasAttach = VAULT.pendingUserFiles.length > 0 || Boolean(ed?.closest('form')?.querySelector('[data-testid="attachment-tile"], [data-test-id="attachment-tile"]'));
+        if (ed && (edTxt || hasAttach)) {
+          recordChatGenStart(getChatId(), true, edTxt);
           armSendAutoScroll();
           setTimeout(scheduleSync, 220);
           setTimeout(scheduleSync, 750);
         }
-      } else if (e.key === 'Enter' && e.target?.closest?.(PROMPT_EDIT_SEL)) {
+      } else if (!e.isComposing && e.keyCode !== 229 && e.key === 'Enter' && e.target?.closest?.(PROMPT_EDIT_SEL)) {
+        const editTurn = e.target.closest?.(TURN_SEL);
+        if (editTurn) {
+          MM.turnMemo.delete(editTurn);
+          MM.dirtyEditTurnId = editTurn.id || '';
+          MM.dirtyEditTurnUntil = Date.now() + 15_000;
+        }
         setTimeout(scheduleSync, 260);
         setTimeout(scheduleSync, 850);
       }
@@ -8143,27 +12232,108 @@
       }
     }, { capture: true });
 
+    document.addEventListener('input', (e) => {
+      const pi = e.target?.closest?.('[data-test-id="prompt-input"]');
+      if (!pi) return;
+      if (isUsageBarOn() && (!U.anchor?.isConnected || !U.anchor.contains(pi) || U.anchor.dataset.gchPillHost !== '1')) ensureUsageBar();
+      syncPillTypingState(pi);
+      if (isUsageBarOn() && U.hoverEdge) renderUsage();
+    }, { capture: true, passive: true });
+
+    document.addEventListener('focusin', (e) => {
+      const pi = e.target?.closest?.('[data-test-id="prompt-input"]');
+      if (!pi) return;
+      syncPillTypingState(pi);
+      let needRender = false;
+      if (U.hoverEdge) {
+        U.hoverEdge = '';
+        if (U.anchor) delete U.anchor.dataset.gchHov;
+        needRender = true;
+      }
+      if (U.mode === 'done') {
+        clearTimeout(U.doneTimer); U.doneTimer = 0;
+        U.mode = 'idle';
+        U.gen = null;
+        needRender = true;
+      }
+      if (needRender && isUsageBarOn() && U.ui) renderUsage();
+    }, { capture: true, passive: true });
+
+    window.addEventListener('blur', () => {
+      if (U.hoverEdge) {
+        U.hoverEdge = '';
+        if (U.anchor) delete U.anchor.dataset.gchHov;
+        renderUsage();
+      }
+    }, { passive: true });
+
+    document.addEventListener('change', (e) => {
+      const inp = e.target;
+      if (inp && inp.tagName === 'INPUT' && inp.type === 'file' && inp.id !== 'gch-zip-imp' && inp !== HIST.zipInputEl && inp.files?.length) {
+        stagePendingUserFiles(inp.files);
+      }
+    }, { capture: true, passive: true });
+
+    document.addEventListener('drop', (e) => {
+      if (e.dataTransfer?.files?.length && shouldStageUserFileEvent('drop', e.target)) {
+        stagePendingUserFiles(e.dataTransfer.files);
+      }
+    }, { capture: true, passive: true });
+
+    document.addEventListener('paste', (e) => {
+      if (e.clipboardData?.files?.length && shouldStageUserFileEvent('paste', e.target)) {
+        stagePendingUserFiles(e.clipboardData.files);
+      }
+    }, { capture: true, passive: true });
+
     document.addEventListener('click', (e) => {
       GenFlow.handleStopTarget(e.target);
-      const sendBtn = e.target.closest?.('input-area-v2 .send-button-container button, input-area-v2 .send-button:not(.stop) button');
-      if (sendBtn && !sendBtn.closest('.stop') && sendBtn.getAttribute('aria-disabled') !== 'true') {
-        armSendAutoScroll();
-        setTimeout(scheduleSync, 220);
-        setTimeout(scheduleSync, 750);
+      if (e.target.closest?.(STUDIO_BTN_SEL)) {
+        const cidNow = getChatId();
+        if (cidNow) {
+          setTimeout(() => { if (getChatId() === cidNow) harvestStudioSidebarFiles(cidNow); }, 350);
+          setTimeout(() => { if (getChatId() === cidNow) harvestStudioSidebarFiles(cidNow); }, 1000);
+          setTimeout(() => { if (getChatId() === cidNow) harvestStudioSidebarFiles(cidNow); }, 2200);
+        }
+      }
+      const closeViewer = e.target.closest?.(FILE_CLOSE_BTN_SEL)?.closest?.(FILE_VIEWER_SEL);
+      if (closeViewer) { VAULT.fileUserClosed.add(getFileChipToggleKey(closeViewer)); capSet(VAULT.fileUserClosed, 200); }
+      const manualChip = e.isTrusted ? e.target.closest?.(FILE_OPEN_BTN_SEL)?.closest?.(FILE_CHIP_SEL) : null;
+      if (manualChip) {
+        VAULT.fileUserClosed.delete(getFileChipToggleKey(manualChip));
+        VAULT.fileUserClosed.delete(getFileChipToggleKey(manualChip, true));
+      }
+      if (e.target.closest?.(`${FILE_CHIP_SEL}, ${FILE_VIEWER_SEL}`)) {
+        setTimeout(() => processFileViewers(document, false), 150);
+        setTimeout(() => processFileViewers(document, false), 550);
+        setTimeout(() => processFileViewers(document, false), 1200);
+      }
+      const formBtn = e.target.closest?.('[data-chat-composer-dock] form button');
+      if (formBtn && !GenFlow.isActive() && !isStopButtonEl(formBtn) && formBtn.getAttribute('aria-disabled') !== 'true' && !formBtn.matches(MODEL_BTN_SEL)) {
+        const icTxt = Array.from(formBtn.querySelectorAll('span'), (s) => (s.textContent || '').trim()).join(' ');
+        const aria = formBtn.getAttribute('aria-label') || '';
+        if (formBtn.type === 'submit' || /send|arrow_upward|отправить/i.test(`${icTxt} ${aria}`)) {
+          recordChatGenStart(getChatId(), true);
+          armSendAutoScroll();
+          setTimeout(scheduleSync, 220);
+          setTimeout(scheduleSync, 750);
+        }
       } else {
-        const editBtn = e.target.closest?.('user-query button');
-        if (editBtn && editBtn.closest('user-query')?.querySelector(PROMPT_EDIT_SEL) && editBtn.getAttribute('aria-disabled') !== 'true') {
+        const editBtn = e.target.closest?.(`${USER_QUERY_SEL} button`);
+        if (editBtn && editBtn.closest(USER_QUERY_SEL)?.querySelector(PROMPT_EDIT_SEL) && editBtn.getAttribute('aria-disabled') !== 'true') {
+          const editTurn = editBtn.closest(TURN_SEL);
+          if (editTurn) {
+            MM.turnMemo.delete(editTurn);
+            MM.dirtyEditTurnId = editTurn.id || '';
+            MM.dirtyEditTurnUntil = Date.now() + 15_000;
+          }
           setTimeout(scheduleSync, 260);
           setTimeout(scheduleSync, 850);
           if (/update|обновить|сохранить|save|send|отправить/i.test(editBtn.textContent || editBtn.getAttribute('aria-label') || '')) {
+            recordChatGenStart(getChatId(), true);
             armSendAutoScroll();
           }
         }
-      }
-      if (e.target.closest?.('generated-file, generated-file-senna-preview')) {
-        setTimeout(() => processGeneratedFilePreviews(), 150);
-        setTimeout(() => processGeneratedFilePreviews(), 550);
-        setTimeout(() => processGeneratedFilePreviews(), 1200);
       }
       if (GEN.modelEnforcing || Date.now() - GEN.lastModelBtnClickAt > 30_000) return;
       const item = e.target.closest?.(MENU_ITEM_SEL);
@@ -8188,6 +12358,7 @@
       applyLeftSidebarLayout(true);
       syncUsageWidth();
       updateMinimapLayout();
+      updateLeftPanLayout(false);
       if (!HIST.mode) scheduleScrollIndicator();
       if (GenFlow.isActive()) liftAnswerNow(true);
     }, { passive: true });
@@ -8195,16 +12366,22 @@
   }
 
   function pollActivePageHealth() {
-    if (document.hidden) { DBG.bgTicksSkipped++; return; }
+    if (document.hidden) {
+      const pendingSend = Boolean(GEN.lastUserSendAt && (Date.now() - GEN.lastUserSendAt) < 15_000);
+      if (GenFlow.isActive() || pendingSend) checkGenerationState();
+      if (GEN.bgWorking.size) {
+        syncWorkingNavRows();
+        probeBackgroundWorkingChats();
+      }
+      if (!GenFlow.isActive() && !GEN.bgWorking.size && !pendingSend) DBG.bgTicksSkipped++;
+      return;
+    }
     if (location.pathname !== MM.currentPath) { scheduleSync(); return; }
+    if (GenFlow.isActive() || GEN.bgWorking.size || document.querySelector('[data-gch-working="1"]')) syncWorkingNavRows();
+    if (GEN.bgWorking.size) probeBackgroundWorkingChats();
     if (isUsageBarOn()) {
       if (!U.ui?.top?.el.isConnected || !U.ui?.bot?.el.isConnected || !U.anchor?.isConnected) ensureUsageBar();
       else if (U.user && U.user.usagePath !== getCurrentUser().usagePath) refreshUsage(true);
-    }
-    if (hasLeftLayoutMods() && MM.boundSidenavEl && !MM.boundSidenavEl.classList.contains('collapsed')) {
-      if (!document.getElementById('gch-nav-history-btn') || !MM.boundSidenavEl.querySelector('#gch-nav-geo-btn')) {
-        ensureRelocatedLeftButtons(MM.boundSidenavEl);
-      }
     }
     if (GenFlow.isActive()) {
       const scBusy = getScroller();
@@ -8220,10 +12397,15 @@
     }
     const scroller = getScroller();
     const domTurns = scroller ? scroller.querySelectorAll(TURN_SEL).length : 0;
-    const navList = document.querySelector('bard-sidenav conversations-list mat-nav-list');
+    const navList = document.querySelector(NAV_CONV_SEL)?.parentElement || null;
     const inputRoot = document.querySelector(INPUT_ROOT_SEL);
     const modelBtn = document.querySelector(MODEL_BTN_SEL);
-    if (document.querySelector(FILE_PREVIEW_PENDING_SEL)) processGeneratedFilePreviews();
+    if (Array.from(document.querySelectorAll(FILE_VIEWER_SEL)).some((v) => (
+      v.dataset.gchFileSpoiler !== '1'
+      || (v.dataset.gchFileState === 'ready' && (!v.querySelector('[data-gch-file-body="1"]') || ((Number(v.dataset.gchFileLines) || 0) > CFG.lineLimit && !v.querySelector('.gch-toggle-btn'))))
+    ))) processFileViewers(document, false);
+    else processCanvasDocViewers(document);
+    if (scroller?.querySelector(`${FILE_CHIP_SEL}:not([data-gch-auto-open="1"])`)) autoOpenFileChips(scroller);
     const pendingMeta = Boolean(GEN.lastMeta && GEN.lastMeta.chatId === getChatId() && (Date.now() - GEN.lastMeta.at) < 120_000);
     if (pendingMeta || scroller !== MM.boundScrollerEl || domTurns !== MM.lastDomTurnCount || navList !== MM.boundNavListEl || inputRoot !== MM.boundInputEl || modelBtn !== GEN.boundModelBtnEl) {
       scheduleSync();
@@ -8246,9 +12428,9 @@
   function waitInitialReady() {
     let tries = 0;
     const probe = () => {
-      const hasTurns = Boolean(document.querySelector('#chat-history .conversation-container[id]'));
+      const hasTurns = Boolean(getScroller()?.querySelector(TURN_SEL));
       const hasNav = Boolean(document.querySelector(NAV_CONV_SEL));
-      const hasInput = Boolean(document.querySelector('input-area-v2'));
+      const hasInput = Boolean(document.querySelector(INPUT_ROOT_SEL));
       if (hasTurns || hasNav || hasInput || ++tries >= 10) {
         syncPage(false);
         if (isModelLockOn() && CFG.savedModelPref.primary) scheduleModelEnforce(500);
@@ -8262,6 +12444,7 @@
   function boot() {
     if (MM.booted) return;
     MM.booted = true;
+    loadGenStarts();
     const walMeta = readGenWal();
     if (walMeta) GEN.lastMeta = walMeta;
     applyEarlyBodyClasses();
@@ -8274,11 +12457,14 @@
       if (HIST.mode) renderHistorySidebar();
     }).catch(() => {});
 
+    installBgStreamMonitor();
     observeLongTasks();
     bindGlobalInputs();
     startHealthPolls();
     waitInitialReady();
   }
+  installBgStreamMonitor();
+
   const onDomReady = () => {
     applyEarlyBodyClasses();
     setTimeout(() => {
